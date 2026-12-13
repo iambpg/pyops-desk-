@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from prometheus_client import CollectorRegistry, generate_latest  # noqa: E402
 from prometheus_client.parser import text_string_to_metric_families  # noqa: E402
 
-from pyops_exporter.fazquery import run_fortiview, run_logsearch  # noqa: E402
+from pyops_exporter.fazquery import count_of, percent_of, rows_of, run_fortiview, run_logsearch  # noqa: E402
 from pyops_exporter.fazreport import (  # noqa: E402
     aggregate_traffic,
     downtime_seconds,
@@ -31,7 +31,7 @@ from pyops_exporter.fortirpc import FortiRpc  # noqa: E402
 from pyops_exporter.http import ApiError  # noqa: E402
 from pyops_exporter.main import build  # noqa: E402
 from pyops_exporter.sdwan import load_sdwan_spec, vendor_for_text  # noqa: E402
-from test_collectors import ENV, sample  # noqa: E402
+from test_collectors import ENV, Resp, router as base_router, sample  # noqa: E402
 
 CAT = timezone(timedelta(hours=2))
 # 2026-12-13 10:00:00 CAT == 08:00:00 UTC
@@ -225,7 +225,112 @@ class DowntimeAndLinks(unittest.TestCase):
         self.assertEqual(totals[("reboot", "pnp-sa", "ab12-edge", "AB12")], 1)
 
 
+class _RpcTransport:
+    """Stand-in for Client. Records the JSON-RPC body and returns scripted replies."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.payloads = []
+        self.session = type("S", (), {"headers": {}})()
+
+    def post_json(self, path, **kw):
+        self.payloads.append(kw.get("json") or {})
+        if not self.replies:
+            raise AssertionError(f"unexpected JSON-RPC {path}")
+        return self.replies.pop(0)
+
+
+# Exact bodies captured from FAZ 7.2.8.
+_APIVER3_ERROR = {"error": {"code": -32600, "message": "Invalid Request. "}, "id": 1}
+_APIVER3_TID = {"jsonrpc": "2.0", "result": {"tid": 1212065280}, "id": 1}
+_APIVER3_POLL = {
+    "jsonrpc": "2.0",
+    "result": {
+        "percentage": 100,
+        "return-lines": 2,
+        "total-count": 2,
+        "data": [
+            {"logdesc": "Member status changed", "devname": "ab12-edge"},
+            {"logdesc": "System power lost", "devname": "ab12-edge"},
+        ],
+    },
+    "id": 1,
+}
+
+
 class JsonRpcTasks(unittest.TestCase):
+    def test_apiver3_error_is_not_a_missing_result(self):
+        with self.assertRaises(ApiError) as caught:
+            FortiRpc._result(_APIVER3_ERROR, "/logview/adom/pnp-sa/logsearch")
+        text = str(caught.exception)
+        self.assertIn("-32600", text)
+        self.assertIn("Invalid Request", text)
+        self.assertNotIn("unexpected", text.lower())
+
+    def test_apiver3_tid_dict_has_no_status_block(self):
+        res = FortiRpc._result(_APIVER3_TID, "/logview/adom/pnp-sa/logsearch")
+        self.assertEqual(res["tid"], 1212065280)
+        poll = FortiRpc._result(_APIVER3_POLL, "/logview/adom/pnp-sa/logsearch/1212065280")
+        self.assertEqual(percent_of(poll), 100)
+        self.assertEqual(count_of(poll), 2)
+        self.assertEqual([row["logdesc"] for row in rows_of(poll)], ["Member status changed", "System power lost"])
+        view = FortiRpc._result(
+            {"jsonrpc": "2.0", "result": {"percentage": 100, "status": {"code": 0, "message": "succeeded"}, "data": [{"appname": "YouTube", "bandwidth": 5}]}, "id": 1},
+            "/fortiview/adom/pnp-sa/top-applications/run/9",
+        )
+        self.assertEqual(rows_of(view)[0]["appname"], "YouTube")
+
+    def test_every_request_sends_jsonrpc_2_and_delete_uses_it(self):
+        logs = _APIVER3_POLL["result"]["data"]
+        transport = _RpcTransport([
+            {"result": [{"status": {"code": 0, "message": "OK"}}], "session": "SID"},
+            _APIVER3_TID,
+            {"jsonrpc": "2.0", "result": {"percentage": 40, "return-lines": 0, "total-count": 2, "data": []}, "id": 1},
+            _APIVER3_POLL,
+            {"jsonrpc": "2.0", "result": {"percentage": 100, "total-count": 2}, "id": 1},
+            _APIVER3_POLL,
+            {"jsonrpc": "2.0", "result": {}, "id": 1},
+            {"result": [{"status": {"code": 0}}]},
+        ])
+        rpc = FortiRpc(transport, "u", "p")
+        with rpc:
+            got, truncated = run_logsearch(
+                rpc, "pnp-sa", "event", 'subtype=="sdwan"',
+                "2026-12-13 08:00:00", "2026-12-13 20:00:00",
+                timeout=30, page=50, max_rows=10, pause=lambda _s: None, poll_s=0,
+            )
+        self.assertEqual([row["logdesc"] for row in got], [row["logdesc"] for row in logs])
+        self.assertFalse(truncated)
+        self.assertTrue(transport.payloads)
+        self.assertTrue(all(body.get("jsonrpc") == "2.0" for body in transport.payloads))
+        deleted = [body for body in transport.payloads if body.get("method") == "delete"]
+        self.assertEqual(len(deleted), 1)
+        self.assertEqual(deleted[0]["params"][0]["url"], "/logview/adom/pnp-sa/logsearch/1212065280")
+        self.assertEqual(deleted[0]["jsonrpc"], "2.0")
+
+    def test_collector_marks_the_query_failed_when_add_returns_jsonrpc_error(self):
+        sent = []
+
+        def routed(method, url, **kw):
+            if url.endswith("/jsonrpc"):
+                req = kw["json"]
+                sent.append(req)
+                if req.get("method") == "add":
+                    return Resp(_APIVER3_ERROR)
+            return base_router(method, url, **kw)
+
+        env = dict(ENV, FAZ_REPORTS_INLINE="true", FAZ_BACKGROUND="false", FAZ_WORKERS="1")
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch("requests.Session.request", side_effect=lambda m, u, **kw: routed(m, u, **kw)):
+            with self.assertLogs("pyops_exporter.collectors.fortianalyzer", level="WARNING") as captured:
+                engine, registry = build()
+                engine.run_all_once()
+            text = generate_latest(registry).decode()
+        self.assertEqual(engine.states["fortianalyzer"].up, 1, engine.states["fortianalyzer"].last_error)
+        self.assertTrue(sent and all(body.get("jsonrpc") == "2.0" for body in sent))
+        self.assertEqual(sample(text, "faz_query_success", adom="PnP", query="logsearch_sdwan"), 0.0)
+        self.assertEqual(sample(text, "faz_query_success", adom="PnP", query="fortiview_applications"), 0.0)
+        self.assertTrue(any("Invalid Request" in line or "-32600" in line for line in captured.output))
+
     def test_result_object_and_list_and_error(self):
         tid = FortiRpc._result({"result": {"tid": 15}}, "/logview/adom/pnp-sa/logsearch")
         self.assertEqual(tid["tid"], 15)
