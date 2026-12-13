@@ -805,7 +805,7 @@ class FortiManagerCollector(Collector):
             )
             dev_info = gauge(
                 "fmg_device_info",
-                "Managed device identity",
+                "Managed device identity. serial is the dvmdb sn field. model is platform_str (the platform).",
                 ["adom", "device", "serial", "model", "os_ver", "sap_code"],
             )
             devices_by_adom: dict[str, list[str]] = {}

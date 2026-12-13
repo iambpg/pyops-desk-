@@ -7,7 +7,10 @@ fortimanager-extenders prints keys only (no values, no secrets) for the FortiExt
 URLs against one ADOM and one device. Optional second argument is an ADOM name (for example pnp-sa).
 fortimanager-sdwan <device> prints that device's serial, SD-WAN member interface/zone names,
 template assignment, and interface description (no secrets). The vendor label uses description, not alias.
-fortimanager-descriptions [adom] lists distinct interface descriptions in pnp ADOMs, with counts.
+fortimanager-descriptions [adom] lists distinct interface descriptions in pnp ADOMs, with counts,
+and prints each device name and serial (dvmdb sn).
+netbox-switches prints active switch counts by part number/model and the role slugs found.
+cisco-eox <pid,...> and cisco-sn <serial,...> call the official Cisco Support APIs (not cway.cisco.com/sncheck).
 
 fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
 fortianalyzer-logsearch <adom> <filter> runs one 7.2 log search over the last hour (CAT) and prints the first 5 logs.
@@ -808,6 +811,125 @@ def _print_task_delete(resp, result_of):
         print(f"delete failed code={code} message={message}")
 
 
+def probe_netbox_switches():
+    """Counts of active switches by part number/model, and the role slugs found. No token."""
+    from collections import Counter
+    base = env("NETBOX_URL", required=True).rstrip("/")
+    token = env("NETBOX_TOKEN", required=True)
+    roles = [p.strip() for p in (env("NETBOX_SWITCH_ROLES", "access-switch,switch") or "").split(",") if p.strip()]
+    site = (env("NETBOX_SITE") or "").strip()
+    tenant = (env("NETBOX_TENANT") or "").strip()
+    raw = (env("NETBOX_VERIFY_SSL", "false") or "false").strip().lower()
+    verify = True if raw in ("1", "true", "yes", "on") else False if raw in ("0", "false", "no", "off", "") else raw
+    s = session(verify)
+    headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
+    counts = Counter()
+    role_counts = Counter()
+    serials = 0
+    for role in roles or ["access-switch"]:
+        params = {"status": "active", "limit": 200, "role": role}
+        if site:
+            params["site"] = site
+        if tenant:
+            params["tenant"] = tenant
+        url = base + "/api/dcim/devices/"
+        while url:
+            resp = s.get(url, headers=headers, params=params if url.endswith("/devices/") or url.endswith("/devices") else None, timeout=60)
+            print(f"GET {url.split('?')[0]} role={role} -> HTTP {resp.status_code}")
+            if resp.status_code >= 400:
+                print(resp.text[:300])
+                return
+            body = resp.json()
+            for row in body.get("results") or []:
+                dtype = row.get("device_type") or {}
+                part = (dtype.get("part_number") or "").strip()
+                model = (dtype.get("model") or "").strip()
+                key = part or model or "unknown"
+                counts[key] += 1
+                slug = (row.get("role") or row.get("device_role") or {}).get("slug") or ""
+                if slug:
+                    role_counts[slug] += 1
+                if row.get("serial"):
+                    serials += 1
+            url = body.get("next") or ""
+            params = None
+    print(f"devices={sum(counts.values())} with_serial={serials}")
+    print("roles:")
+    for slug, n in sorted(role_counts.items()):
+        print(f"  {n:5d}  {slug}")
+    print("part number / model:")
+    for key, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {n:5d}  {key}")
+
+
+def _cisco_token(s):
+    url = env("CISCO_API_TOKEN_URL", "https://id.cisco.com/oauth2/default/v1/token")
+    resp = s.post(url, data={
+        "grant_type": "client_credentials",
+        "client_id": env("CISCO_API_CLIENT_ID", required=True),
+        "client_secret": env("CISCO_API_CLIENT_SECRET", required=True),
+    }, timeout=30)
+    print(f"token -> HTTP {resp.status_code}")
+    if resp.status_code >= 400:
+        print("token request failed")
+        return ""
+    return (resp.json() or {}).get("access_token") or ""
+
+
+def probe_cisco_eox(pids):
+    """EoX by product id. Prints dates and migration PID. No token."""
+    if not pids:
+        print("usage: probe_endpoints.py cisco-eox PID1,PID2")
+        return
+    s = session(True)
+    token = _cisco_token(s)
+    if not token:
+        return
+    base = env("CISCO_API_BASE", "https://apix.cisco.com").rstrip("/")
+    url = base + "/supporttools/eox/rest/5/EOXByProductID/1/" + pids
+    resp = s.get(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, timeout=60)
+    print(f"eox -> HTTP {resp.status_code}")
+    if resp.status_code >= 400:
+        print(resp.text[:300])
+        return
+    for rec in (resp.json() or {}).get("EOXRecord") or []:
+        mig = rec.get("EOXMigrationDetails") or {}
+        if isinstance(mig, list):
+            mig = mig[0] if mig else {}
+        print(
+            f"  pid={rec.get('EOLProductID') or rec.get('EOXInputValue')} "
+            f"eos={(rec.get('EndOfSaleDate') or {}).get('value') if isinstance(rec.get('EndOfSaleDate'), dict) else rec.get('EndOfSaleDate')} "
+            f"eovs={(rec.get('EndOfSecurityVulSupportDate') or {}).get('value') if isinstance(rec.get('EndOfSecurityVulSupportDate'), dict) else rec.get('EndOfSecurityVulSupportDate')} "
+            f"eohw={(rec.get('LastDateOfSupport') or {}).get('value') if isinstance(rec.get('LastDateOfSupport'), dict) else rec.get('LastDateOfSupport')} "
+            f"migration={mig.get('MigrationProductId') if isinstance(mig, dict) else ''}"
+        )
+
+
+def probe_cisco_sn(serials):
+    """Coverage summary for serials. No token."""
+    if not serials:
+        print("usage: probe_endpoints.py cisco-sn SERIAL1,SERIAL2")
+        return
+    s = session(True)
+    token = _cisco_token(s)
+    if not token:
+        return
+    base = env("CISCO_API_BASE", "https://apix.cisco.com").rstrip("/")
+    url = base + "/sn2info/v2/coverage/summary/serial_numbers/" + serials
+    resp = s.get(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, timeout=60)
+    print(f"coverage -> HTTP {resp.status_code}")
+    if resp.status_code >= 400:
+        print(resp.text[:300])
+        return
+    for rec in (resp.json() or {}).get("serial_numbers") or []:
+        pids = rec.get("base_pid_list") or []
+        pid = pids[0].get("base_pid") if pids and isinstance(pids[0], dict) else ""
+        print(
+            f"  serial={rec.get('sr_no')} covered={rec.get('is_covered')} pid={pid} "
+            f"contract_end={rec.get('coverage_end_date')} warranty_end={rec.get('warranty_end_date')}"
+        )
+
+
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "dnac":
@@ -838,6 +960,12 @@ if __name__ == "__main__":
         probe_fmg_sdwan(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "fortimanager-descriptions":
         probe_fmg_descriptions(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif what == "netbox-switches":
+        probe_netbox_switches()
+    elif what == "cisco-eox":
+        probe_cisco_eox(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif what == "cisco-sn":
+        probe_cisco_sn(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "faz":
         forti("FAZ")
     elif what == "fortianalyzer-login":

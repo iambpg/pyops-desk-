@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+from ..assetmetrics import asset_families
 from ..base import Collector
 from ..config import env_bool, env_int
 from ..monthstate import get_store
@@ -20,4 +21,7 @@ class AvailabilityCollector(Collector):
         self.interval = max(60, env_int("PYOPS_STATE_INTERVAL", 60))
 
     def collect(self) -> list:
-        return get_store(self.shared).refresh(time.time())
+        store = get_store(self.shared)
+        fams = list(store.refresh(time.time()))
+        fams.extend(asset_families(store))
+        return fams

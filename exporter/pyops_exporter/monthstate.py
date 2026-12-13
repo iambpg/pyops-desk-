@@ -127,6 +127,43 @@ CREATE TABLE IF NOT EXISTS seen (
   dedup TEXT PRIMARY KEY,
   ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS switch_month (
+  month TEXT NOT NULL,
+  model TEXT NOT NULL,
+  part_number TEXT NOT NULL,
+  manufacturer TEXT NOT NULL,
+  class TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (month, model, part_number)
+);
+CREATE TABLE IF NOT EXISTS switch_device (
+  name TEXT PRIMARY KEY,
+  serial TEXT NOT NULL,
+  model TEXT NOT NULL,
+  part_number TEXT NOT NULL,
+  manufacturer TEXT NOT NULL,
+  role TEXT NOT NULL,
+  site TEXT NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cisco_eox (
+  pid TEXT PRIMARY KEY,
+  end_of_sale REAL,
+  end_of_vuln REAL,
+  end_of_hw REAL,
+  migration_pid TEXT NOT NULL DEFAULT '',
+  fetched_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cisco_coverage (
+  serial TEXT PRIMARY KEY,
+  device TEXT NOT NULL,
+  model TEXT NOT NULL,
+  pid TEXT NOT NULL,
+  covered INTEGER NOT NULL,
+  contract_end REAL,
+  warranty_end REAL,
+  fetched_at REAL NOT NULL
+);
 """
 
 
@@ -629,6 +666,27 @@ class _NullStore:
     def observe_health(self, *args, **kwargs):
         return None
 
+    def snapshot_switches(self, *args, **kwargs):
+        return None
+
+    def switch_inventory(self):
+        return []
+
+    def switch_months(self):
+        return []
+
+    def save_eox(self, *args, **kwargs):
+        return None
+
+    def eox_rows(self):
+        return []
+
+    def save_coverage(self, *args, **kwargs):
+        return None
+
+    def coverage_rows(self):
+        return []
+
     def refresh(self, now: float):
         return []
 
@@ -999,7 +1057,7 @@ class StateStore:
     def _purge_locked(self, now: float) -> None:
         keep = kept_months(now, self.tz, self.months)
         marks = ",".join("?" for _ in keep)
-        for table in ("site_month", "link_month", "inventory"):
+        for table in ("site_month", "link_month", "inventory", "switch_month"):
             self._exec(f"DELETE FROM {table} WHERE month NOT IN ({marks})", keep)
         oldest = keep[0]
         year, month = int(oldest[:4]), int(oldest[5:7])
@@ -1153,6 +1211,120 @@ class StateStore:
         fams.extend([q_g, e_g, a_g, x_g, t_g])
         return fams
 
+    def snapshot_switches(self, devices: list[dict], now: float) -> None:
+        """Replace the current switch inventory and this month's last-seen counts."""
+        month = month_of(now, self.tz)
+        with self._lock:
+            self._exec("DELETE FROM switch_device")
+            device_rows = []
+            counts: dict[tuple, int] = {}
+            for dev in devices:
+                name = label(dev.get("name"))
+                if not name:
+                    continue
+                model = label(dev.get("model") or "unknown")
+                part = label(dev.get("part_number") or model)
+                manu = label(dev.get("manufacturer") or "", "")
+                role = label(dev.get("role") or "", "")
+                site = label(dev.get("site") or "", "")
+                serial = str(dev.get("serial") or "").strip()
+                cls = str(dev.get("class") or "other")
+                device_rows.append((name, serial, model, part, manu, role, site, now))
+                key = (model, part, manu, cls)
+                counts[key] = counts.get(key, 0) + 1
+            if device_rows:
+                self._db.executemany(
+                    """INSERT INTO switch_device
+                       (name, serial, model, part_number, manufacturer, role, site, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    device_rows,
+                )
+            self._exec("DELETE FROM switch_month WHERE month=?", (month,))
+            if counts:
+                self._db.executemany(
+                    """INSERT INTO switch_month (month, model, part_number, manufacturer, class, count)
+                       VALUES (?,?,?,?,?,?)""",
+                    [(month, model, part, manu, cls, n) for (model, part, manu, cls), n in counts.items()],
+                )
+
+    def switch_inventory(self) -> list[dict]:
+        with self._lock:
+            rows = self._exec(
+                "SELECT name, serial, model, part_number, manufacturer, role, site FROM switch_device"
+            ).fetchall()
+        return [
+            {"name": n, "serial": sn, "model": model, "part_number": part, "manufacturer": manu, "role": role, "site": site}
+            for n, sn, model, part, manu, role, site in rows
+        ]
+
+    def switch_months(self) -> list[tuple]:
+        with self._lock:
+            return list(self._exec(
+                "SELECT month, model, part_number, manufacturer, class, count FROM switch_month"
+            ))
+
+    def save_eox(self, records: list[dict], now: float) -> None:
+        with self._lock:
+            for rec in records:
+                pid = str(rec.get("pid") or "").strip()
+                if not pid:
+                    continue
+                self._exec(
+                    """INSERT INTO cisco_eox (pid, end_of_sale, end_of_vuln, end_of_hw, migration_pid, fetched_at)
+                       VALUES (?,?,?,?,?,?)
+                       ON CONFLICT(pid) DO UPDATE SET
+                         end_of_sale=excluded.end_of_sale,
+                         end_of_vuln=excluded.end_of_vuln,
+                         end_of_hw=excluded.end_of_hw,
+                         migration_pid=excluded.migration_pid,
+                         fetched_at=excluded.fetched_at""",
+                    (pid, rec.get("end_of_sale"), rec.get("end_of_vuln"), rec.get("end_of_hw"), str(rec.get("migration_pid") or ""), now),
+                )
+
+    def eox_rows(self) -> list[dict]:
+        with self._lock:
+            rows = list(self._exec(
+                "SELECT pid, end_of_sale, end_of_vuln, end_of_hw, migration_pid, fetched_at FROM cisco_eox"
+            ))
+        return [
+            {"pid": pid, "end_of_sale": sale, "end_of_vuln": vuln, "end_of_hw": hw, "migration_pid": mig, "fetched_at": fetched}
+            for pid, sale, vuln, hw, mig, fetched in rows
+        ]
+
+    def save_coverage(self, records: list[dict], now: float) -> None:
+        with self._lock:
+            for rec in records:
+                serial = str(rec.get("serial") or "").strip().upper()
+                if not serial:
+                    continue
+                self._exec(
+                    """INSERT INTO cisco_coverage
+                       (serial, device, model, pid, covered, contract_end, warranty_end, fetched_at)
+                       VALUES (?,?,?,?,?,?,?,?)
+                       ON CONFLICT(serial) DO UPDATE SET
+                         device=excluded.device, model=excluded.model, pid=excluded.pid,
+                         covered=excluded.covered, contract_end=excluded.contract_end,
+                         warranty_end=excluded.warranty_end, fetched_at=excluded.fetched_at""",
+                    (
+                        serial, label(rec.get("device") or "", ""), label(rec.get("model") or "", ""),
+                        label(rec.get("pid") or "", ""), 1 if rec.get("covered") else 0,
+                        rec.get("contract_end"), rec.get("warranty_end"), now,
+                    ),
+                )
+
+    def coverage_rows(self) -> list[dict]:
+        with self._lock:
+            rows = list(self._exec(
+                "SELECT serial, device, model, pid, covered, contract_end, warranty_end, fetched_at FROM cisco_coverage"
+            ))
+        return [
+            {
+                "serial": serial, "device": device, "model": model, "pid": pid,
+                "covered": bool(covered), "contract_end": contract, "warranty_end": warranty, "fetched_at": fetched,
+            }
+            for serial, device, model, pid, covered, contract, warranty, fetched in rows
+        ]
+
 
 _stores: dict = {}
 _stores_lock = threading.Lock()
@@ -1169,7 +1341,7 @@ def get_store(shared: Optional[dict] = None):
                 store = StateStore(
                     resolve_state_path(),
                     tz=report_timezone(),
-                    months=max(1, env_int("PYOPS_STATE_MONTHS", 3)),
+                    months=max(1, env_int("PYOPS_STATE_MONTHS", 4)),
                     max_gap=float(env_int("PYOPS_OBSERVE_MAX_GAP_SECONDS", 1800)),
                 )
             except Exception as e:  # noqa: BLE001
