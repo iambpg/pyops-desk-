@@ -1,20 +1,76 @@
-# Paste under scrape_configs: in your EXISTING prometheus.yml, then reload Prometheus
-# (docker: docker kill -s HUP <prometheus-container>  |  or: curl -X POST http://PROM:9090/-/reload if --web.enable-lifecycle).
-# Use the host's IP and the published ports (not container names) - hostnames have failed DNS inside Docker before.
-# Replace 10.x.x.x with the IP of the host running this bundle (nttautomation-server / ntt-retool-01).
+# Ready-to-paste scrape jobs for the Prometheus you already run.
+# Copy ONE of the three sections under scrape_configs: in your prometheus.yml.
+# Do not paste all three; they scrape the same two processes.
+#
+# Exporter job: scrape_interval 60s, scrape_timeout 30s (the exporter serves a cache;
+# the longer timeout covers a slow path to the host).
+# Runner /metrics is unauthenticated. The web UI and /api on the same port still
+# require basic auth. Do not add basic_auth to the runner job.
+#
+# Check without promtool, from the host or container that will scrape:
+#   curl -sf http://<target>/metrics | head
+# Reload: curl -X POST http://<prometheus>:9090/-/reload   if started with --web.enable-lifecycle
+#          otherwise restart the Prometheus process or container.
+# Example alert rules (not loaded by this project): docs/example-alerts.yml
 
+# -----------------------------------------------------------------------------
+# (a) Prometheus on the same host, installed as a binary or a systemd service.
+#     It reaches the published ports on the host loopback.
+# -----------------------------------------------------------------------------
   - job_name: pyops-exporter
-    scrape_interval: 30s
-    scrape_timeout: 15s
+    scrape_interval: 60s
+    scrape_timeout: 30s
     static_configs:
-      - targets: ["10.x.x.x:9877"]
-        labels: { instance: "pyops-exporter", host: "nttautomation-server" }
+      - targets: ["127.0.0.1:9877"]
+        labels:
+          instance: pyops-exporter
 
   - job_name: pyops-runner
-    scrape_interval: 30s
+    scrape_interval: 60s
     static_configs:
-      - targets: ["10.x.x.x:8088"]
-        labels: { instance: "pyops-runner", host: "nttautomation-server" }
+      - targets: ["127.0.0.1:8088"]
+        labels:
+          instance: pyops-runner
 
-# Optional alert rules: copy prometheus/pyops-alerts.yml next to your prometheus.yml and add
-#   rule_files: ["pyops-alerts.yml"]
+# -----------------------------------------------------------------------------
+# (b) Prometheus in Docker on the same host, sharing a network with these
+#     containers (docker-compose.prometheus-net.yml, PROM_DOCKER_NETWORK).
+#     Use the container names. Do not use hostnames you would have to resolve.
+# -----------------------------------------------------------------------------
+  - job_name: pyops-exporter
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    static_configs:
+      - targets: ["pyops-exporter:9877"]
+        labels:
+          instance: pyops-exporter
+
+  - job_name: pyops-runner
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["pyops-runner:8088"]
+        labels:
+          instance: pyops-runner
+
+# -----------------------------------------------------------------------------
+# (c) Prometheus in Docker without a shared network, or Prometheus on another
+#     host. Use the pyops host's IP. DNS inside Docker has failed here before,
+#     so do not put a hostname in targets. Put the name in the hostname label.
+#     Replace <host-ip> and the hostname label.
+# -----------------------------------------------------------------------------
+  - job_name: pyops-exporter
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    static_configs:
+      - targets: ["<host-ip>:9877"]
+        labels:
+          instance: pyops-exporter
+          hostname: nttautomation-server
+
+  - job_name: pyops-runner
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["<host-ip>:8088"]
+        labels:
+          instance: pyops-runner
+          hostname: nttautomation-server

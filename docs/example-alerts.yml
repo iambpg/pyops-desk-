@@ -1,3 +1,10 @@
+# Example Prometheus alert rules for PyOps Desk.
+# Not wired into anything in this repository. This project does not run Prometheus.
+# Copy the rules you want into the rule file your existing Prometheus already loads
+# (or add this file to that Prometheus's rule_files), then reload it.
+# Reload: curl -X POST http://<prometheus>:9090/-/reload   if --web.enable-lifecycle is on,
+#          otherwise restart Prometheus.
+
 groups:
   - name: pyops
     rules:

@@ -279,6 +279,8 @@ def healthz() -> PlainTextResponse:
 
 @app.get("/metrics")
 def metrics() -> Response:
+    # Unauthenticated on purpose so an existing Prometheus can scrape it.
+    # The UI and /api stay behind basic auth.
     return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 

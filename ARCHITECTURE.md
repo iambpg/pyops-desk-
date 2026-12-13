@@ -2,7 +2,7 @@
 
 Self-hosted, Docker Compose based environment where Phindani can **run, schedule and manage Python scripts** that
 collect data from Cisco DNA Center, Cisco ISE, Infoblox, FortiManager, FortiAnalyzer and the Cisco Support APIs, and
-expose the results as **Prometheus metrics** for Grafana. Everything is read-only against the network.
+expose the results as **Prometheus metrics** for the Prometheus and Grafana you already run. Everything is read-only against the network.
 
 ## 1. Overview
 
@@ -14,13 +14,11 @@ flowchart LR
       EXP["exporter<br/>pyops_exporter :9877/metrics<br/>one collector per source,<br/>own interval + cached result"]
       RUN["runner<br/>APScheduler + FastAPI UI :8088<br/>runs scripts/*.py on cron<br/>/metrics + textfile dir"]
     end
-    subgraph opt["optional compose profiles"]
-      PROM["prometheus :9091<br/>(profile: prometheus)"]
-      GRAF["grafana :3001<br/>provisioned datasource + dashboard<br/>(profile: grafana)"]
-    end
     ENV[(".env  chmod 600<br/>credentials, never committed")]
     SER[("config/serials.txt")]
   end
+  PROM["your existing Prometheus<br/>scrape :9877 and :8088"]
+  GRAF["your Grafana<br/>import pyops-overview.json"]
   DNAC[Cisco DNA Center]:::src
   ISE[Cisco ISE]:::src
   IB[Infoblox WAPI]:::src
@@ -34,16 +32,27 @@ flowchart LR
   EXP -->|read-only GET / JSON-RPC get| DNAC & ISE & IB & FMG & FAZ
   EXP -->|serials from DNAC inventory| CSC
   RUN -. ad-hoc scripts .-> DNAC & ISE & IB & FMG & FAZ
-  PROM -->|scrape 30s| EXP
-  PROM -->|scrape 30s| RUN
+  PROM -->|scrape 60s| EXP
+  PROM -->|scrape 60s| RUN
   GRAF -->|PromQL| PROM
   USER(["Phindani (browser)"]) --> RUN
   USER --> GRAF
   classDef src fill:#eef,stroke:#88a;
 ```
 
-Two containers are always on; Prometheus and Grafana are **compose profiles** you can skip if you already run them
-(use `prometheus/scrape-snippet.yml` for an existing Prometheus and set `GRAFANA_PROMETHEUS_URL` for Grafana).
+Two containers only: the exporter and the runner. They publish `EXPORTER_BIND:EXPORTER_PORT` (default `0.0.0.0:9877`) and `RUNNER_BIND:RUNNER_PORT` (default `0.0.0.0:8088`). Prometheus and Grafana are not part of this compose file. Import `grafana/dashboards/pyops-overview.json` into your Grafana. Runner `/metrics` is unauthenticated; the UI is not.
+
+### Connect your existing Prometheus
+
+Paste one section of `prometheus/scrape-snippet.yml` under `scrape_configs`. The exporter job is `scrape_interval: 60s`, `scrape_timeout: 30s`. No `basic_auth` on the runner job.
+
+| Case | Targets |
+|---|---|
+| (a) Prometheus binary or systemd on this host | `127.0.0.1:9877`, `127.0.0.1:8088` |
+| (b) Prometheus container on this host, shared network | `pyops-exporter:9877`, `pyops-runner:8088`. `PROM_DOCKER_NETWORK=<network> docker compose -f docker-compose.yml -f docker-compose.prometheus-net.yml up -d` |
+| (c) No shared network, or Prometheus on another host | `<host-ip>:9877`, `<host-ip>:8088`, plus a `hostname` label. Do not put a DNS name in `targets`. |
+
+Confirm with `curl` from the Prometheus host or container (`curl -sf http://<target>/metrics | head`). Reload with `curl -X POST http://<prometheus>:9090/-/reload` when `--web.enable-lifecycle` is set; otherwise restart Prometheus. `docs/example-alerts.yml` is an example only; copy rules into the rule file you already load.
 
 ## 2. Scheduler / runner with a web UI - recommendation
 
@@ -99,11 +108,13 @@ just running the same image with only one `*_ENABLED=true` per container.
 ```text
 pyops-desk/
 ├── ARCHITECTURE.md  README.md
-├── docker-compose.yml          # exporter, runner, [prometheus], [grafana]
+├── docker-compose.yml          # exporter + runner (published on all interfaces by default)
+├── docker-compose.prometheus-net.yml   # optional: join PROM_DOCKER_NETWORK
 ├── .env.example                # placeholders only  ->  cp to .env, chmod 600
 ├── .gitignore                  # .env, certs, tarballs
 ├── config/serials.txt          # extra Cisco serials (optional; DNAC serials are added automatically)
 ├── certs/                      # optional CA bundles for *_VERIFY_SSL=/certs/x.pem
+├── docs/example-alerts.yml     # optional rules to copy into your existing Prometheus (not loaded here)
 ├── exporter/
 │   ├── Dockerfile  requirements.txt
 │   ├── pyops_exporter/         # base.py (engine/cache/self-metrics), http.py, fortirpc.py, config.py, util.py, main.py
@@ -117,10 +128,8 @@ pyops-desk/
 │   ├── pyops_helpers.py        # env(), session(), write_metrics()
 │   ├── probe_endpoints.py      # read-only API shape probe per source
 │   └── example_*.py
-├── prometheus/                 # prometheus.yml, scrape-snippet.yml, pyops-alerts.yml
-└── grafana/
-    ├── provisioning/{datasources,dashboards}/
-    └── dashboards/pyops-overview.json
+├── prometheus/scrape-snippet.yml   # three paste-in scrape jobs for your existing Prometheus
+└── grafana/dashboards/pyops-overview.json   # import into your existing Grafana
 ```
 
 Put this in a Git repo for change tracking; **all code changes go through pull requests, never auto-merged**.
@@ -162,11 +171,12 @@ computed at collection time (every 6 h by default).
 ## 8. First build step (do this first)
 
 1. Copy `pyops-desk.tar.gz` to the host and extract it to `/opt/arg/pyops-desk` (commands in README section 1).
-2. `cp .env.example .env && chmod 600 .env`, then edit **only**: `RUNNER_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, and the
+2. `cp .env.example .env && chmod 600 .env`, then edit **only**: `RUNNER_PASSWORD` and the
    **FortiManager** block (`FMG_ENABLED=true`, `FMG_PASSWORD`; URL and username are already filled in). Start with FortiManager because
-   its URL, account and JSON-RPC behaviour are already known, so it proves the whole chain (collector -> /metrics -> Prometheus -> Grafana) with the least guesswork.
-3. `docker compose up -d --build` (add `--profile monitoring` if you do not already have Prometheus/Grafana), then:
-   `curl -s localhost:9877/metrics | grep -E 'pyops_collector_up|^fmg_'`.
+   its URL, account and JSON-RPC behaviour are already known, so it proves the collector -> `/metrics` path with the least guesswork.
+3. `docker compose up -d --build`, then:
+   `curl -s localhost:9877/metrics | grep -E 'pyops_collector_up|^fmg_'` and `curl -s localhost:8088/metrics | head`.
+   Add one section of `prometheus/scrape-snippet.yml` to your existing Prometheus and reload it (`curl -X POST http://127.0.0.1:9090/-/reload` when `--web.enable-lifecycle` is set, otherwise restart Prometheus). Import the dashboard JSON into your Grafana.
 4. Paste back (secrets removed) the `curl` output or `docker compose logs exporter`. Then enable sources one at a time in this order:
    **DNAC** (also feeds serials) -> **Cisco Support** -> **Infoblox** -> **ISE** -> **FortiAnalyzer**. For each, first run
    `docker compose exec runner python /scripts/probe_endpoints.py <source>` to confirm the API shape on your version.
