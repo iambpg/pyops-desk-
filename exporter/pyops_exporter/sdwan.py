@@ -42,6 +42,8 @@ class SdwanSpec:
     rules: list[tuple[str, list[re.Pattern]]] = field(default_factory=list)
     template_map: list[tuple[re.Pattern, str]] = field(default_factory=list)
     patterns: list[Pattern] = field(default_factory=list)
+    # (vendor name, regexes). First match wins. Used by the FortiAnalyzer report.
+    vendor_rules: list[tuple[str, list[re.Pattern]]] = field(default_factory=list)
 
 
 def resolve_patterns_path() -> str:
@@ -96,6 +98,20 @@ def _parse_spec(raw: dict) -> SdwanSpec:
                     log.warning("fmg sdwan link rule %s %r is not a regex (%s)", name, pat, e)
             if compiled:
                 spec.rules.append((str(name), compiled))
+    vendors = raw.get("vendor_rules") or {}
+    if isinstance(vendors, dict):
+        for name, pats in vendors.items():
+            compiled = []
+            items = pats if isinstance(pats, list) else [pats]
+            for pat in items:
+                if not isinstance(pat, str) or not pat.strip():
+                    continue
+                try:
+                    compiled.append(re.compile(pat, re.IGNORECASE))
+                except re.error as e:
+                    log.warning("sdwan vendor rule %s %r is not a regex (%s)", name, pat, e)
+            if compiled:
+                spec.vendor_rules.append((str(name), compiled))
     tmap = raw.get("template_map") or {}
     if isinstance(tmap, dict):
         for key, name in tmap.items():
@@ -138,6 +154,17 @@ def _texts(member: dict) -> str:
         elif value is not None and str(value).strip():
             parts.append(str(value))
     return "\n".join(parts)
+
+
+def vendor_for_text(text: str, spec: SdwanSpec) -> str:
+    """First vendor_rules name whose regex matches text, or ""."""
+    if not text or not spec.vendor_rules:
+        return ""
+    for name, patterns in spec.vendor_rules:
+        for cre in patterns:
+            if cre.search(text):
+                return name
+    return ""
 
 
 def link_for_member(member: dict, spec: SdwanSpec) -> str:

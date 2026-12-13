@@ -63,6 +63,17 @@ def label(v: Any, default: str = "unknown", maxlen: int = 120) -> str:
     return s[:maxlen]
 
 
+_SAP = re.compile(r"^[A-Za-z]{2}[0-9]{2}\Z")
+
+
+def sap_code(name) -> str:
+    """First four characters of the device name, uppercased, when they are two letters and two digits."""
+    head = str(name or "").strip()[:4]
+    if _SAP.fullmatch(head):
+        return head.upper()
+    return ""
+
+
 def chunks(seq: list, n: int):
     for i in range(0, len(seq), n):
         yield seq[i : i + n]

@@ -1,0 +1,96 @@
+# FortiAnalyzer 7.2.8 (FAZVM64-AWS) matchers for the Pick n Pay monthly report.
+# Patterns are case-insensitive regexes. A log matches when any pattern matches
+# logdesc + msg + action + status + newvalue + subtype joined together.
+#
+# `searches[].filter` is FortiAnalyzer 7.2 logsearch syntax (`==`, and/or, `~` contains).
+# Time bounds are sent as local strings in FAZ_TIMEZONE (Africa/Johannesburg, CAT, UTC+2).
+#
+# Tune after the probe (it prints real logdesc/fields, never the password or token):
+#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-login
+#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'subtype=="sdwan"'
+#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-applications
+#
+# In YAML single quotes, \b is a regex word boundary.
+
+power:
+  - 'power supply'
+  - 'power loss'
+  - 'system power'
+  - 'power redundancy'
+  - 'power fail'
+
+reboot:
+  - '\brestart'
+  - '\breboot'
+  - '\bboot\b'
+  - 'fortigate started'
+  - 'system started'
+
+# Availability count (site table). Down and up are both events.
+device_down:
+  - 'device offline'
+  - 'device down'
+  - 'tunnel-down'
+  - 'tunnel down'
+
+device_up:
+  - 'device online'
+  - 'device up'
+  - 'tunnel-up'
+  - 'tunnel up'
+
+# State changes are paired for link downtime. Periodic "SD-WAN SLA information"
+# is not listed; those rows still feed hub latency, jitter, and packet loss.
+state_change:
+  - 'member status changed'
+  - 'virtual wan link status'
+  - 'sd-wan status'
+  - 'sd-wan sla notification'
+  - 'status changed'
+  - 'tunnel-down'
+  - 'tunnel-up'
+  - 'device offline'
+  - 'device online'
+  - 'link monitor'
+
+perf:
+  - 'system performance statistics'
+  - 'perf-stats'
+
+down_state:
+  - '\bdown\b'
+  - '\bdead\b'
+  - '\bfail'
+  - 'tunnel-down'
+  - 'not meet'
+  - 'violat'
+
+up_state:
+  - '\bup\b'
+  - '\balive\b'
+  - '\bpass(ed)?\b'
+  - 'tunnel-up'
+  - 'restored'
+  - 'recovered'
+
+# window: event (FAZ_EVENT_WINDOW, default 24h) or perf (FAZ_PERF_WINDOW, default 1h).
+# perf-stats is every few minutes per FortiGate, so the default perf window stays short.
+# sdwan below is state-change wording only, so a day of member-down logs stays small.
+# Hub SLA samples are added in code, filtered to hub device names.
+searches:
+  perf:
+    logtype: event
+    window: perf
+    filter: 'action=="perf-stats"'
+  incidents:
+    logtype: event
+    window: event
+    filter: '(subtype=="system") and ((logdesc~"power") or (logdesc~"reboot") or (logdesc~"restart") or (logdesc~"started") or (logdesc~"offline") or (logdesc~"Link monitor"))'
+  sdwan:
+    logtype: event
+    window: event
+    filter: '(subtype=="sdwan") and ((logdesc~"status") or (logdesc~"Member") or (logdesc~"notification") or (logdesc~"changed") or (logdesc~"Virtual WAN"))'
+  vpn:
+    logtype: event
+    window: event
+    filter: '(subtype=="vpn") and ((action=="tunnel-up") or (action=="tunnel-down") or (logdesc~"tunnel"))'

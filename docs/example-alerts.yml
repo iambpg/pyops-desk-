@@ -43,3 +43,40 @@ groups:
         labels: { severity: info }
         annotations:
           summary: "Cisco coverage for {{ $labels.serial }} ({{ $labels.hostname }}) ends in under 60 days"
+
+      - alert: FazQueryFailed
+        expr: faz_query_success == 0
+        for: 45m
+        labels: { severity: warning }
+        annotations:
+          summary: "FortiAnalyzer query {{ $labels.query }} failed for ADOM {{ $labels.adom }}"
+          description: "Check exporter logs for that query. Tune config/faz_events.yaml or the FortiView filter after probe_endpoints.py fortianalyzer-logsearch."
+
+      - alert: FazLogSearchTruncated
+        expr: faz_logsearch_truncated == 1
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "FortiAnalyzer log search {{ $labels.query }} on {{ $labels.adom }} hit FAZ_LOGSEARCH_MAX_ROWS"
+          description: "The window total is incomplete. Narrow the filter in config/faz_events.yaml or raise FAZ_LOGSEARCH_MAX_ROWS."
+
+      - alert: FazSiteReboots
+        expr: faz_site_reboots >= 3
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.device }} ({{ $labels.sap_code }}) rebooted {{ $value }} times in the FAZ event window"
+
+      - alert: FazBroadbandDowntime
+        expr: faz_link_downtime_seconds{kind="broadband"} > 3600
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Broadband {{ $labels.link }} on {{ $labels.device }} ({{ $labels.vendor }}) was down more than 60 minutes in the FAZ event window"
+
+      - alert: FazHubCpuHigh
+        expr: faz_hub_cpu_percent{stat="max"} > 85
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "SD-WAN hub {{ $labels.device }} CPU max {{ $value }}% over FAZ_PERF_WINDOW"
