@@ -7,7 +7,7 @@
   ],
   "timezone": "Africa/Johannesburg",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 3,
   "editable": true,
   "refresh": "1m",
   "time": {
@@ -15,7 +15,40 @@
     "to": "now"
   },
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "adom",
+        "label": "ADOM",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "pyops-prom"
+        },
+        "definition": "label_values(fmg_adom_devices, adom)",
+        "query": {
+          "query": "label_values(fmg_adom_devices, adom)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "regex": "",
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
   },
   "annotations": {
     "list": []
@@ -641,6 +674,96 @@
       ]
     },
     {
+      "id": 23,
+      "type": "table",
+      "title": "Device counts by model",
+      "description": "Physical FortiGate units (standalone devices plus every HA member) and FortiExtenders, summed for the ADOMs selected above. Type is the model.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (model) (fmg_units_by_model{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (model) (fmg_extenders_by_model{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "adom": true
+            },
+            "renameByName": {
+              "model": "Type",
+              "Value": "Count"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Type",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Type",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 14,
       "type": "piechart",
       "title": "FortiManager devices by connection",
@@ -650,7 +773,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 86,
         "w": 6,
         "h": 8
       },
@@ -685,7 +808,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 28,
+        "y": 86,
         "w": 6,
         "h": 8
       },
@@ -720,7 +843,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 86,
         "w": 12,
         "h": 8
       },
@@ -761,7 +884,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 94,
         "w": 6,
         "h": 7
       },
@@ -814,7 +937,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 36,
+        "y": 94,
         "w": 10,
         "h": 7
       },
@@ -842,7 +965,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 36,
+        "y": 94,
         "w": 8,
         "h": 7
       },
@@ -874,7 +997,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 101,
         "w": 12,
         "h": 9
       },
@@ -969,7 +1092,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 43,
+        "y": 101,
         "w": 12,
         "h": 9
       },
@@ -1029,7 +1152,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 110,
         "w": 6,
         "h": 4
       },
@@ -1069,6 +1192,1043 @@
       },
       "options": {
         "colorMode": "background"
+      }
+    },
+    {
+      "id": 24,
+      "type": "table",
+      "title": "SDWAN Template Layout",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 16,
+        "h": 10
+      },
+      "description": "Detected SD-WAN link combinations. A checkmark means that link is present. Pattern is the optional name from sdwan_patterns.yaml when the set matches.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(sum by (model, links) (fmg_sdwan_link_combo_devices{adom=~\"$adom\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "Count",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"bb1\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "bb1",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"bb2\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "bb2",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"LTE\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "LTE",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"BB-VSAT\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "BBVSAT",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"VSAT\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "VSAT",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(max by (model, links) (fmg_sdwan_link_combo_link{adom=~\"$adom\",link=\"MPLS\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "MPLS",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(count by (model, links, pattern) (fmg_device_sdwan_pattern{adom=~\"$adom\",pattern!=\"unclassified\"}), \"combo\", \" | \", \"model\", \"links\")",
+          "legendFormat": "",
+          "refId": "Pattern",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "combo",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "adom": true,
+              "combo": true,
+              "links": true,
+              "Value #Pattern": true
+            },
+            "renameByName": {
+              "model": "Model",
+              "pattern": "Pattern",
+              "Value #Count": "Count",
+              "Value #bb1": "bb1",
+              "Value #bb2": "bb2",
+              "Value #LTE": "LTE",
+              "Value #BBVSAT": "BB-VSAT",
+              "Value #VSAT": "VSAT",
+              "Value #MPLS": "MPLS"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Model",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(bb1|bb2|LTE|BB-VSAT|VSAT|MPLS)$"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "\u2713"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Model",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Unclassified SD-WAN devices",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 37,
+        "w": 8,
+        "h": 10
+      },
+      "description": "Devices whose detected links do not match a pattern in sdwan_patterns.yaml.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "fmg_device_sdwan_pattern{adom=~\"$adom\",pattern=\"unclassified\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "Value": true,
+              "pattern": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "model": "Model",
+              "links": "Links",
+              "adom": "ADOM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "row",
+      "title": "SDWAN Device Sync Status",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 47
+      }
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "Configuration synchronised by ADOM",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 8
+      },
+      "description": "ADOM names are the names FortiManager returns (for example pnp-sa). In sync means conf_status=insync.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (adom) (fmg_adom_devices{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (adom) (fmg_adom_devices_insync{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "100 * sum by (adom) (fmg_adom_devices_insync{adom=~\"$adom\"}) / sum by (adom) (fmg_adom_devices{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "adom",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "adom": "ADOM",
+              "Value #A": "Devices",
+              "Value #B": "Devices Configuration Synchronised",
+              "Value #C": "% synchronised"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "ADOM",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "% synchronised"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "footer": {
+          "show": true,
+          "reducer": [
+            "sum"
+          ],
+          "fields": [
+            "Devices",
+            "Devices Configuration Synchronised"
+          ]
+        },
+        "sortBy": [
+          {
+            "displayName": "ADOM",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Total",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum(fmg_adom_devices{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "In sync",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 56,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum(fmg_adom_devices_insync{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "Out of sync",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 56,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum(fmg_sync_status_devices{adom=~\"$adom\",conf_status=\"outofsync\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "Modified/not installed",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 56,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum(fmg_sync_status_devices{adom=~\"$adom\",db_status=\"mod\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Offline",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 56,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum(fmg_sync_status_devices{adom=~\"$adom\",conn_status=\"down\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "piechart",
+      "title": "Config sync",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (conf_status) (fmg_sync_status_devices{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "pieType": "donut"
+      }
+    },
+    {
+      "id": 34,
+      "type": "table",
+      "title": "SD-WAN template status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 60,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "sum by (template, status) (fmg_sdwan_template_status_devices{adom=~\"$adom\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "template": "Template",
+              "status": "Status",
+              "Value": "Count"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 35,
+      "type": "table",
+      "title": "Out of sync, modified, or down",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 60,
+        "w": 10,
+        "h": 8
+      },
+      "description": "Devices that are out of sync, have uninstalled device-DB changes, or are down.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(fmg_device_sync_status{adom=~\"$adom\",conf_status=\"outofsync\"} or fmg_device_sync_status{adom=~\"$adom\",db_status=\"mod\"} or fmg_device_sync_status{adom=~\"$adom\",conn_status=\"down\"}, \"key\", \"|\", \"adom\", \"device\")",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(fmg_device_sdwan_template{adom=~\"$adom\"}, \"key\", \"|\", \"adom\", \"device\")",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "key",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "key": true,
+              "Value": true,
+              "Value #A": true,
+              "Value #B": true,
+              "raw_conf": true,
+              "sap_code": true,
+              "ip": true,
+              "serial": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "adom": "ADOM",
+              "model": "Model",
+              "conn_status": "conn",
+              "conf_status": "conf",
+              "db_status": "db",
+              "template": "template"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "type": "row",
+      "title": "Site Availability - Problem sites",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 68
+      }
+    },
+    {
+      "id": 37,
+      "type": "table",
+      "title": "Top 10 sites by down events",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 69,
+        "w": 16,
+        "h": 9
+      },
+      "description": "Down events are ceil(changes(fmg_device_connected)/2) over the dashboard range. Downtime minutes count 1-minute samples where the device was down. Both are only as precise as FMG_INTERVAL (minimum 60s). Power Events and Reboot Count need FortiAnalyzer and are not shown yet.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(topk(10, ceil(sum by (device, sap_code) (changes(fmg_device_connected{adom=~\"$adom\"}[$__range])) / 2)), \"key\", \"|\", \"device\", \"sap_code\")",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "label_join(sum by (device, sap_code) (count_over_time((fmg_device_connected{adom=~\"$adom\"} == 0)[$__range:1m])), \"key\", \"|\", \"device\", \"sap_code\")",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "key",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "key": true,
+              "adom": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "Value #A": "Down events",
+              "Value #B": "Downtime minutes"
+            }
+          }
+        },
+        {
+          "id": "filterByValue",
+          "options": {
+            "filters": [
+              {
+                "fieldName": "Down events",
+                "config": {
+                  "id": "isNotNull",
+                  "options": {}
+                }
+              }
+            ],
+            "match": "all",
+            "type": "include"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Down events",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 38,
+      "type": "text",
+      "title": "2.1.2 Broadband link availability",
+      "gridPos": {
+        "x": 16,
+        "y": 69,
+        "w": 8,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Needs SD-WAN health-check data from FortiAnalyzer (next phase). Loss, latency, and jitter for broadband members are not available from FortiManager device config."
+      }
+    },
+    {
+      "id": 39,
+      "type": "text",
+      "title": "2.1.3 LTE link availability",
+      "gridPos": {
+        "x": 16,
+        "y": 73,
+        "w": 8,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Needs SD-WAN health-check data from FortiAnalyzer (next phase). LTE session health is not available from FortiManager device config."
+      }
+    },
+    {
+      "id": 40,
+      "type": "table",
+      "title": "Broadband and LTE links",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 78,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Inventory from fmg_device_sdwan_link. Vendor is the interface alias, or the description when the alias is empty.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "fmg_device_sdwan_link{adom=~\"$adom\",link=~\"bb1|bb2|LTE\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "Value": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "link": "Link",
+              "interface": "Interface",
+              "vendor": "Vendor",
+              "adom": "ADOM"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true
       }
     }
   ]
