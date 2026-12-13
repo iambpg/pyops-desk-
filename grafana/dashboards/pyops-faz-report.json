@@ -1,0 +1,1579 @@
+{
+  "uid": "pyops-faz-report",
+  "title": "PyOps Desk - FortiAnalyzer report",
+  "tags": [
+    "pyops",
+    "fortianalyzer",
+    "network"
+  ],
+  "timezone": "Africa/Johannesburg",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "adom",
+        "label": "ADOM",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "pyops-prom"
+        },
+        "definition": "label_values(faz_adom_devices, adom)",
+        "query": {
+          "query": "label_values(faz_adom_devices, adom)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "regex": "",
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "How to read this report",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 7
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "FortiAnalyzer 7.2.8, time zone CAT (Africa/Johannesburg, UTC+2). Gauges are the last window at the last poll, not counters. Do not use increase() on them.\n\n- Site, link downtime, and hub SLA: last `FAZ_EVENT_WINDOW` (default 24h). Downtime columns are minutes (`seconds / 60`). An open down runs to the end of that window.\n- CPU, memory, hub sessions: last `FAZ_PERF_WINDOW` (default 1h), top 10. `max_over_time(...[$__range])` only sees a device while it was inside that top 10.\n- FortiView bytes and sessions: last `FAZ_FORTIVIEW_WINDOW` (default 7d). Per ADOM. Do not sum across ADOMs.\n- `increase(faz_site_*_seen_total[$__range])` counts distinct logs since the exporter process started. It misses logs from before the process was up.\n- `faz_report_via` = fortiview, or logsearch when FortiView failed (capped sample)."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Event poll OK",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_event_poll_success",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "FortiView poll OK",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fortiview_poll_success",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Failed FAZ queries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "count(faz_query_success == 0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "1.1.1 Site availability",
+      "description": "Event count is device, tunnel, and SD-WAN member state changes in the last FAZ_EVENT_WINDOW. Dashboard range is increase() of logs seen since process start.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_site_availability_events{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_site_power_events{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_site_reboots{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "increase(faz_site_availability_seen_total{adom=~\"$adom\"}[$__range])",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "Value #A": "Events (window)",
+              "Value #B": "Power (window)",
+              "Value #C": "Reboots (window)",
+              "Value #D": "Events (dashboard range)"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Events (window)",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "1.1.2 Broadband link availability",
+      "description": "Worst broadband members (bb1, bb2, BB-VSAT by default). Vendor comes from sdwan_patterns vendor_rules, else the member name. Top FAZ_TOP_N.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_downtime_seconds{adom=~\"$adom\",kind=\"broadband\"} / 60",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_events{adom=~\"$adom\",kind=\"broadband\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_power_events{adom=~\"$adom\",kind=\"broadband\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code",
+              "link",
+              "member",
+              "vendor",
+              "kind"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "kind": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "link": "Link",
+              "member": "Member",
+              "vendor": "Vendor",
+              "Value #A": "Downtime minutes",
+              "Value #B": "Down events",
+              "Value #C": "Power events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Downtime minutes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "1.1.3 LTE link availability",
+      "description": "LTE members (FAZ_LTE_LINKS, default LTE). Same downtime pairing as broadband. Top FAZ_TOP_N.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_downtime_seconds{adom=~\"$adom\",kind=\"lte\"} / 60",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_events{adom=~\"$adom\",kind=\"lte\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_power_events{adom=~\"$adom\",kind=\"lte\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code",
+              "link",
+              "member",
+              "vendor",
+              "kind"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "kind": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "link": "Link",
+              "member": "Member",
+              "vendor": "Vendor",
+              "Value #A": "Downtime minutes",
+              "Value #B": "Down events",
+              "Value #C": "Power events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Downtime minutes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "1.1.4 SD-WAN hub performance",
+      "description": "Hubs match FAZ_HUB_ADOM_MATCH (default pnp-hubs) or FAZ_HUB_DEVICE_MATCH. CPU, memory, and sessions are max/avg over FAZ_PERF_WINDOW.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_cpu_percent{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_memory_percent{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_sessions{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_cpu_percent{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_memory_percent{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "E",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "stat": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "Value #A": "CPU max %",
+              "Value #B": "Memory max %",
+              "Value #C": "Sessions max",
+              "Value #D": "CPU avg %",
+              "Value #E": "Memory avg %"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "CPU max %",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "1.1.4 Hub SLA latency, jitter, loss",
+      "description": "From SD-WAN SLA logs on hub devices over FAZ_EVENT_WINDOW. Packet loss is the percent FAZ reported.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_sla_latency_ms{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_sla_jitter_ms{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_sla_packetloss_percent{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_hub_sla_latency_ms{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code",
+              "member",
+              "link"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "stat": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "member": "Member",
+              "link": "Link",
+              "Value #A": "Latency avg ms",
+              "Value #B": "Jitter avg ms",
+              "Value #C": "Loss avg %",
+              "Value #D": "Latency max ms"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Latency avg ms",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "1.2 Traffic by application",
+      "description": "Top applications over FAZ_FORTIVIEW_WINDOW. Share of this top-N is faz_fv_app_bytes_ratio.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_app_bytes{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Bytes",
+              "app": "Application",
+              "category": "Category",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Bytes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "1.2 Top sources by volume",
+      "description": "Top sources by bytes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 61,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_source_bytes{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Bytes",
+              "source": "Source",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Bytes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "1.2 File-sharing applications",
+      "description": "Filter appcat==\"Storage.Backup\".",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_fileshare_bytes{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Bytes",
+              "app": "Application",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Bytes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "1.2 P2P users by bandwidth",
+      "description": "Filter appcat==\"P2P\", sorted by bandwidth.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_p2p_user_bytes{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Bytes",
+              "user": "User",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Bytes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "1.2 P2P users by sessions",
+      "description": "Filter appcat==\"P2P\", sorted by sessions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_p2p_user_sessions{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Sessions",
+              "user": "User",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Sessions",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "1.2 Video/audio applications",
+      "description": "Filter appcat==\"Video/Audio\".",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_video_bytes{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Bytes",
+              "app": "Application",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Bytes",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "1.2 Video/audio users by sessions",
+      "description": "Filter appcat==\"Video/Audio\", sorted by sessions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 106,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_fv_video_user_sessions{adom=~\"$adom\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "renameByName": {
+              "Value": "Sessions",
+              "user": "User",
+              "adom": "ADOM"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Sessions",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "1.3 Top CPU",
+      "description": "Top FAZ_TOP_N devices by max CPU over FAZ_PERF_WINDOW, from System performance statistics.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 115,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_device_cpu_percent{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_device_cpu_percent{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "stat": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "Value #A": "CPU max %",
+              "Value #B": "CPU avg %"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "CPU max %",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "1.3 Top memory",
+      "description": "Top FAZ_TOP_N devices by max memory over FAZ_PERF_WINDOW.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 124,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_device_memory_percent{adom=~\"$adom\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_device_memory_percent{adom=~\"$adom\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "stat": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "Value #A": "Memory max %",
+              "Value #B": "Memory avg %"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Memory max %",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "1.4 Link utilisation in/out",
+      "description": "Top interfaces by utilisation percent. via=fortiview when FortiView returned the percent, else logs. Percent fields only; raw byte counters are not treated as percent.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pyops-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 133,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_util_percent{adom=~\"$adom\",direction=\"in\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_util_percent{adom=~\"$adom\",direction=\"out\",stat=\"max\"}",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_util_percent{adom=~\"$adom\",direction=\"in\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pyops-prom"
+          },
+          "expr": "faz_link_util_percent{adom=~\"$adom\",direction=\"out\",stat=\"avg\"}",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "adom",
+              "device",
+              "sap_code",
+              "link",
+              "member",
+              "vendor",
+              "via"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "direction": true,
+              "stat": true
+            },
+            "renameByName": {
+              "device": "Device",
+              "sap_code": "SAP",
+              "adom": "ADOM",
+              "link": "Link",
+              "member": "Member",
+              "vendor": "Vendor",
+              "via": "Source",
+              "Value #A": "In max %",
+              "Value #B": "Out max %",
+              "Value #C": "In avg %",
+              "Value #D": "Out avg %"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "In max %",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

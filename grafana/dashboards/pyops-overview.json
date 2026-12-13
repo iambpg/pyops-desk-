@@ -2159,7 +2159,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Needs SD-WAN health-check data from FortiAnalyzer (next phase). Loss, latency, and jitter for broadband members are not available from FortiManager device config."
+        "content": "Broadband downtime, vendor, and incident counts are on the PyOps FortiAnalyzer report dashboard (`faz_link_downtime_seconds{kind=\"broadband\"}`). This panel is the FortiManager inventory of those links."
       }
     },
     {
@@ -2174,7 +2174,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Needs SD-WAN health-check data from FortiAnalyzer (next phase). LTE session health is not available from FortiManager device config."
+        "content": "LTE downtime is on the PyOps FortiAnalyzer report dashboard (`faz_link_downtime_seconds{kind=\"lte\"}`). This panel is the FortiManager inventory of those links."
       }
     },
     {

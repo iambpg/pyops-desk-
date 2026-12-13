@@ -37,7 +37,7 @@ from ..sdwan import (
     normalize_install_status,
     pattern_name,
 )
-from ..util import gauge, label
+from ..util import gauge, label, sap_code
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,6 @@ DB = {0: "nomod", 1: "modified"}
 # conf_status 0 unknown, 1 insync, 2 outofsync
 # db_status 0 nomod, 1 mod
 DB_SYNC = {0: "nomod", 1: "mod"}
-_SAP = re.compile(r"^[A-Za-z]{2}[0-9]{2}\Z")
 _MISSING = ("invalid url", "object does not exist", "object not found", "entry not found", "code -3", "code -6", "code -5")
 SDWAN_MEMBER_URLS = (
     "/pm/config/device/{device}/vdom/root/system/sdwan/members",
@@ -106,14 +105,6 @@ def decode(v, mapping: dict) -> str:
         s = v.strip().lower().replace("_", "").replace(" ", "")
         return {"insync": "insync", "outofsync": "outofsync", "up": "up", "down": "down"}.get(s, s or "unknown")
     return "unknown"
-
-
-def sap_code(name) -> str:
-    """First four characters of the device name, uppercased, when they are two letters and two digits."""
-    head = str(name or "").strip()[:4]
-    if _SAP.fullmatch(head):
-        return head.upper()
-    return ""
 
 
 def status_text(value, codes: dict, words: dict | None = None) -> tuple[str, str]:

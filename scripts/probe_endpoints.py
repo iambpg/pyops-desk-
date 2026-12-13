@@ -1,18 +1,24 @@
 """READ-ONLY API shape probe. Prints the structure (keys, types, truncated sample) of the responses the
 exporter relies on, so you can verify endpoints/versions on YOUR systems and paste the output back for tuning.
 
-  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan [SERIAL|ADOM|DEVICE]
+  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan|fortianalyzer-login|fortianalyzer-logsearch|fortianalyzer-fortiview [SERIAL|ADOM|DEVICE]
 
 fortimanager-extenders prints keys only (no values, no secrets) for the FortiExtender candidate
 URLs against one ADOM and one device. Optional second argument is an ADOM name (for example pnp-sa).
 fortimanager-sdwan <device> prints that device's SD-WAN member interface/zone names, template
 assignment, and interface alias/description (no secrets).
 
+fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
+fortianalyzer-logsearch <adom> <filter> runs one 7.2 log search over the last hour (CAT) and prints the first 5 logs.
+fortianalyzer-fortiview <adom> <view> runs one FortiView (for example top-applications) and prints the first rows.
+Passwords, API tokens, and session ids are never printed.
+
 Credentials come from the container env (.env) and are never printed. Values for keys that look secret are masked.
 """
 import json
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 
 from pyops_helpers import env, session
 
@@ -274,6 +280,308 @@ def probe_fmg_sdwan(device):
         call("exec", "/sys/logout", sid)
 
 
+def _faz_verify():
+    raw = (env("FAZ_VERIFY_SSL", "false") or "false").strip()
+    low = raw.lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off", ""):
+        return False
+    return raw
+
+
+def _faz_tz():
+    name = (env("FAZ_TIMEZONE", "Africa/Johannesburg") or "Africa/Johannesburg").strip()
+    upper = name.upper().replace(" ", "")
+    if upper in ("CAT", "SAST", "UTC+2", "UTC+02", "UTC+02:00", "GMT+2"):
+        return timezone(timedelta(hours=2))
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        return timezone(timedelta(hours=2))
+
+
+def _mask(obj):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            out[k] = "<masked>" if SECRET.search(str(k)) else _mask(v)
+        return out
+    if isinstance(obj, list):
+        return [_mask(v) for v in obj[:8]]
+    if isinstance(obj, str) and len(obj) > 400:
+        return obj[:400] + "..."
+    return obj
+
+
+def _faz_open():
+    """Return (session, url, call, close). call(method, path, **extra) -> response. Never prints secrets."""
+    s = session(_faz_verify())
+    url = env("FAZ_URL", required=True).rstrip("/") + "/jsonrpc"
+    token = (env("FAZ_API_TOKEN") or "").strip()
+
+    def call(method, path, sid=None, **extra):
+        req = {"id": 1, "method": method, "params": [dict({"url": path}, **extra)]}
+        headers = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if sid:
+            req["session"] = sid
+        return s.post(url, json=req, headers=headers, timeout=60)
+
+    def result_of(resp):
+        try:
+            body = resp.json()
+        except ValueError:
+            return {}, None
+        raw = body.get("result") if isinstance(body, dict) else None
+        if isinstance(raw, list):
+            res = raw[0] if raw and isinstance(raw[0], dict) else {}
+        elif isinstance(raw, dict):
+            res = raw
+        else:
+            res = {}
+        status = res.get("status") if isinstance(res, dict) else None
+        code = status.get("code") if isinstance(status, dict) else None
+        return res, code
+
+    sid = None
+    if token:
+        print("auth=bearer")
+    else:
+        login = call(
+            "exec", "/sys/login/user",
+            data={"user": env("FAZ_USERNAME", required=True), "passwd": env("FAZ_PASSWORD", required=True)},
+        )
+        print(f"login -> HTTP {login.status_code}")
+        res, code = result_of(login)
+        try:
+            sid = login.json().get("session")
+        except ValueError:
+            sid = None
+        if not sid:
+            message = ""
+            status = res.get("status") if isinstance(res, dict) else None
+            if isinstance(status, dict):
+                message = str(status.get("message") or "")
+            print(f"login failed code={code} message={message}")
+            return None
+        print("login session=yes")
+
+    def close():
+        if sid:
+            call("exec", "/sys/logout", sid)
+
+    return {"call": call, "sid": sid, "result_of": result_of, "close": close}
+
+
+def _faz_local_hour():
+    tz = _faz_tz()
+    end = datetime.now(tz).replace(microsecond=0)
+    start = end - timedelta(hours=1)
+    return start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _faz_tid(result):
+    if not isinstance(result, dict):
+        return None
+    if result.get("tid") not in (None, ""):
+        return result.get("tid")
+    data = result.get("data")
+    if isinstance(data, dict):
+        return data.get("tid")
+    return None
+
+
+def _faz_rows(result):
+    data = result.get("data") if isinstance(result, dict) else None
+    if isinstance(data, dict):
+        for key in ("logs", "rows", "data"):
+            if isinstance(data.get(key), list):
+                data = data.get(key)
+                break
+        else:
+            data = [data]
+    if not isinstance(data, list):
+        return []
+    rows = []
+    for row in data:
+        if isinstance(row, dict) and isinstance(row.get("log"), dict):
+            rows.append(row["log"])
+        elif isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _faz_poll(call, result_of, sid, url, timeout=90):
+    import time
+    deadline = time.monotonic() + timeout
+    polls = 0
+    last, code = {}, None
+    while time.monotonic() < deadline:
+        polls += 1
+        resp = call("get", url, sid, apiver=3, limit=1, offset=0)
+        last, code = result_of(resp)
+        pct = last.get("percentage")
+        if pct is None and isinstance(last.get("data"), dict):
+            pct = last["data"].get("percentage")
+        print(f"poll {polls} code={code} percentage={pct}")
+        try:
+            pct_n = float(pct) if pct is not None else None
+        except (TypeError, ValueError):
+            pct_n = None
+        if pct_n is not None and pct_n >= 100:
+            return last
+        if pct_n is None and ( _faz_rows(last) or polls >= 3):
+            return last
+        time.sleep(2)
+    print("poll timed out")
+    return last
+
+
+def probe_faz_login():
+    """Version and ADOM names. No secrets."""
+    opened = _faz_open()
+    if not opened:
+        return
+    call, sid, result_of, close = opened["call"], opened["sid"], opened["result_of"], opened["close"]
+    try:
+        resp = call("get", "/sys/status", sid)
+        result, code = result_of(resp)
+        print(f"get /sys/status -> HTTP {resp.status_code} jsonrpc code={code}")
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        version = data.get("Version") or data.get("version")
+        host = data.get("Hostname") or data.get("hostname")
+        serial = data.get("Serial Number") or data.get("serial")
+        print(f"version={version}")
+        print(f"hostname={host}")
+        print(f"serial={serial}")
+        print("status keys:", ", ".join(str(k) for k in list(data)[:30]))
+        adom_resp = call("get", "/dvmdb/adom", sid, fields=["name"])
+        adom_res, adom_code = result_of(adom_resp)
+        print(f"get /dvmdb/adom -> jsonrpc code={adom_code}")
+        names = []
+        for row in adom_res.get("data") or []:
+            if isinstance(row, dict) and row.get("name"):
+                names.append(str(row["name"]))
+        print(f"adoms ({len(names)}):")
+        for name in names:
+            print(f"  {name}")
+    finally:
+        close()
+
+
+def probe_faz_logsearch(adom, filter_s):
+    """First 5 raw logs for one filter, last hour in the FAZ local zone."""
+    if not adom or filter_s is None:
+        print("usage: probe_endpoints.py fortianalyzer-logsearch <adom> <filter>")
+        print("example: fortianalyzer-logsearch pnp-sa 'subtype==\"sdwan\"'")
+        return
+    opened = _faz_open()
+    if not opened:
+        return
+    call, sid, result_of, close = opened["call"], opened["sid"], opened["result_of"], opened["close"]
+    start, end = _faz_local_hour()
+    print(f"adom={adom}")
+    print(f"filter={filter_s}")
+    print(f"time-range (FAZ local, probe is 1h) start={start} end={end}")
+    url = f"/logview/adom/{adom}/logsearch"
+    tid = None
+    try:
+        resp = call(
+            "add", url, sid, apiver=3,
+            device=[{"devid": "All_FortiGate"}],
+            logtype="event",
+            filter=filter_s,
+            **{"time-order": "desc", "time-range": {"start": start, "end": end}, "case-sensitive": False},
+        )
+        result, code = result_of(resp)
+        print(f"add logsearch -> HTTP {resp.status_code} jsonrpc code={code}")
+        if code not in (0, None) and code != 0:
+            status = result.get("status") if isinstance(result, dict) else None
+            message = status.get("message") if isinstance(status, dict) else ""
+            print(f"add failed message={message}")
+            return
+        tid = _faz_tid(result)
+        if not tid:
+            print("add returned no tid")
+            return
+        print(f"tid={tid}")
+        ready = _faz_poll(call, result_of, sid, f"{url}/{tid}")
+        page = call("get", f"{url}/{tid}", sid, apiver=3, limit=5, offset=0)
+        body, page_code = result_of(page)
+        print(f"get results -> jsonrpc code={page_code}")
+        rows = _faz_rows(body) or _faz_rows(ready)
+        print(f"rows shown={min(5, len(rows))}")
+        if rows:
+            print("fields:", ", ".join(str(k) for k in rows[0].keys()))
+        for i, row in enumerate(rows[:5], 1):
+            print(f"\n--- log {i} ---")
+            print(json.dumps(_mask(row), indent=2, default=str)[:4000])
+        if not rows:
+            print("no logs in the last hour. The collector window is FAZ_EVENT_WINDOW (default 24h).")
+    finally:
+        if tid:
+            gone = call("delete", f"{url}/{tid}", sid, apiver=3)
+            print(f"delete task -> HTTP {gone.status_code}")
+        close()
+
+
+def probe_faz_fortiview(adom, view):
+    """Run one FortiView and print the first rows. No secrets."""
+    if not adom or not view:
+        print("usage: probe_endpoints.py fortianalyzer-fortiview <adom> <view>")
+        print("example: fortianalyzer-fortiview pnp-sa top-applications")
+        return
+    opened = _faz_open()
+    if not opened:
+        return
+    call, sid, result_of, close = opened["call"], opened["sid"], opened["result_of"], opened["close"]
+    start, end = _faz_local_hour()
+    url = f"/fortiview/adom/{adom}/{view}/run"
+    print(f"adom={adom} view={view}")
+    print(f"time-range (FAZ local, probe is 1h) start={start} end={end}")
+    tid = None
+    try:
+        resp = call(
+            "add", url, sid, apiver=3,
+            device=[{"devid": "All_FortiGate"}],
+            limit=5,
+            **{"time-range": {"start": start, "end": end}, "sort-by": [{"field": "bandwidth", "order": "desc"}]},
+        )
+        result, code = result_of(resp)
+        print(f"add fortiview -> HTTP {resp.status_code} jsonrpc code={code}")
+        if code not in (0, None) and code != 0:
+            status = result.get("status") if isinstance(result, dict) else None
+            message = status.get("message") if isinstance(status, dict) else ""
+            print(f"add failed message={message}")
+            return
+        tid = _faz_tid(result)
+        if not tid:
+            print("add returned no tid")
+            return
+        print(f"tid={tid}")
+        ready = _faz_poll(call, result_of, sid, f"{url}/{tid}")
+        rows = _faz_rows(ready)
+        if not rows:
+            page = call("get", f"{url}/{tid}", sid, apiver=3)
+            body, page_code = result_of(page)
+            print(f"get results -> jsonrpc code={page_code}")
+            rows = _faz_rows(body)
+        print(f"rows shown={min(5, len(rows))}")
+        if rows:
+            print("fields:", ", ".join(str(k) for k in rows[0].keys()))
+        for i, row in enumerate(rows[:5], 1):
+            print(f"\n--- row {i} ---")
+            print(json.dumps(_mask(row), indent=2, default=str)[:4000])
+    finally:
+        if tid:
+            gone = call("delete", f"{url}/{tid}", sid, apiver=3)
+            print(f"delete task -> HTTP {gone.status_code}")
+        close()
+
+
 what = sys.argv[1] if len(sys.argv) > 1 else ""
 if what == "dnac":
     s = session(False)
@@ -303,6 +611,14 @@ elif what == "fortimanager-sdwan":
     probe_fmg_sdwan(sys.argv[2] if len(sys.argv) > 2 else "")
 elif what == "faz":
     forti("FAZ")
+elif what == "fortianalyzer-login":
+    probe_faz_login()
+elif what == "fortianalyzer-logsearch":
+    adom = sys.argv[2] if len(sys.argv) > 2 else ""
+    filt = " ".join(sys.argv[3:]) if len(sys.argv) > 3 else ""
+    probe_faz_logsearch(adom, filt)
+elif what == "fortianalyzer-fortiview":
+    probe_faz_fortiview(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3] if len(sys.argv) > 3 else "")
 elif what == "cisco":
     s = session(True)
     r = s.post(env("CISCO_TOKEN_URL", "https://id.cisco.com/oauth2/default/v1/token"), data={"grant_type": "client_credentials", "client_id": env("CISCO_CLIENT_ID", required=True), "client_secret": env("CISCO_CLIENT_SECRET", required=True)}, timeout=20)

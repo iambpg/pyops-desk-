@@ -14,6 +14,18 @@ link_rules:
   VSAT: ["vsat"]
   MPLS: ["mpls"]
 
+# First match wins. The FortiAnalyzer report tests these against the interface
+# alias, then the description, then the member name. No match -> member name.
+# FortiManager still stores the raw alias as the vendor label.
+vendor_rules:
+  Liquid: ["liquid"]
+  Vodacom: ["vodacom", "\\bvoda\\b"]
+  MTN: ["\\bmtn\\b"]
+  Paratus: ["paratus"]
+  Rain: ["\\brain\\b"]
+  Telkom: ["telkom"]
+  Seacom: ["seacom"]
+
 # Keys are case-insensitive full-match regexes against the template name.
 template_map: {}
 

@@ -86,6 +86,14 @@ docker compose exec runner python /scripts/probe_endpoints.py fortimanager-exten
 Then enable the others one at a time: DNAC -> Cisco Support -> Infoblox -> ISE -> FortiAnalyzer. For each:
 `docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|faz|cisco [SERIAL]`.
 
+FortiAnalyzer report probes (run these before trusting the monthly tables):
+
+```bash
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-login
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'subtype=="sdwan"'
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-applications
+```
+
 `FMG_ADOM_MATCH=pnp` keeps every ADOM whose name contains `pnp` (for example `pnp-sa`). `FMG_ADOMS` is still an explicit comma-separated list; if both are set, the collector uses the union. Each collection logs the resolved ADOM list.
 
 ### Cisco serial numbers
@@ -169,7 +177,7 @@ Run `scripts/probe_endpoints.py <source>` and compare. Offline tests (`exporter/
 | ISE | MnT `GET /admin/API/mnt/Session/ActiveCount` (+ `PostureCount`) returns XML `<count>`; OpenAPI `GET /api/v1/deployment/node` -> `response[].nodeStatus`; ERS `/ers/config/endpoint?size=1` -> `SearchResult.total` | MnT/OpenAPI must be enabled and the account allowed; OpenAPI needs ISE 3.1+; ERS port (443 vs 9060). `ise_query_success{query}` shows which sub-query fails. |
 | Infoblox | WAPI `v2.12` (set `INFOBLOX_WAPI_VERSION` to what your grid supports); `member` -> `node_info[].service_status[]{service,status}`; `range` function fields `dhcp_utilization` (permille 0-1000), `dynamic_hosts`, `total_hosts` | Field names/availability by WAPI version; large grids: `INFOBLOX_MAX_RANGES` caps series. |
 | FortiManager | `POST /jsonrpc`; `exec /sys/login/user`; `get /dvmdb/adom`, `/dvmdb/adom/<adom>/device` (`platform_str`, `platform_id`, `os_ver`, `ha_mode`, `ha_slave`). FortiExtenders: ADOM-wide candidates, then per device `extension-controller/extender` with fallback `extender-controller/extender`. `conn_status` 1=up 2=down, `conf_status` 1=insync 2=outofsync, `db_status` 1=modified | Integer codes vary by release (strings are also handled). API token auth needs FMG 7.2.2+. If `fmg_query_success{query="extenders"}` is 0, run `probe_endpoints.py fortimanager-extenders` and paste the key-only output. |
-| FortiAnalyzer | Same JSON-RPC; `get /sys/status`, `/dvmdb/adom/<adom>/device`. **Disk usage and log rate are best effort**: keys are guessed from `FAZ_STATS_URLS` (default `/cli/global/system/performance`, `/sys/status`) | Probably the least certain item. If `faz_stats_available 0`, run `probe_endpoints.py faz`, paste the output, and we pin the exact path/fields. |
+| FortiAnalyzer | JSON-RPC 7.2: `exec /sys/login/user` or bearer `FAZ_API_TOKEN`; `get /sys/status`, `/dvmdb/adom/<adom>/device`. Log search `add/get/delete /logview/adom/<adom>/logsearch`. FortiView `add/get/delete /fortiview/adom/<adom>/<view>/run`. Time strings are local `FAZ_TIMEZONE` (CAT). Disk/log-rate still come from `FAZ_STATS_URLS`. | Field names differ by log type. Run `fortianalyzer-logsearch` and `fortianalyzer-fortiview` and adjust `config/faz_events.yaml` if `faz_query_success` is 0. |
 | Cisco Support | Token: `POST https://id.cisco.com/oauth2/default/v1/token` (older: `https://cloudsso.cisco.com/as/token.oauth2`); coverage: `GET https://apix.cisco.com/sn2info/v2/coverage/summary/serial_numbers/{sn,...}`; EoX: `GET https://apix.cisco.com/supporttools/eox/rest/5/EOXBySerialNumber/1/{sn,...}` | Token URL and API version in your API Console app; entitlement (CCO must have the contracts linked); rate limits (calls are batched 25/20 serials and paced by `CISCO_CALL_PAUSE_MS`). Override with `CISCO_TOKEN_URL` / `CISCO_API_BASE`. |
 
 ### FortiManager counts by model
@@ -282,18 +290,134 @@ Scope members often have no install field. The template status is then derived f
 
 ### Site availability
 
-`fmg_device_connected` is 1 while the FortiGate is up. Down events and downtime below only move when a poll sees a change, so they are only as precise as `FMG_INTERVAL` (minimum 60 seconds). Power events and reboot counts need FortiAnalyzer and are not in this phase.
+`fmg_device_connected` is 1 while the FortiGate is up. Down events and downtime below only move when a poll sees a change, so they are only as precise as `FMG_INTERVAL` (minimum 60 seconds). Power events, reboot counts, and SD-WAN member downtime are in the FortiAnalyzer report below.
 
 ```promql
 topk(10, ceil(sum by (device, sap_code) (changes(fmg_device_connected[$__range])) / 2))
 sum by (device, sap_code) (count_over_time((fmg_device_connected == 0)[$__range:1m]))
 ```
 
-`changes(...) / 2`, rounded up, is the number of down/up cycles in the dashboard range. The second query is minutes where a 1-minute sample was down. Broadband and LTE *availability* (loss, latency, jitter) need SD-WAN health-check history from FortiAnalyzer. The inventory of those links, including vendor text, is already:
+`changes(...) / 2`, rounded up, is the number of down/up cycles in the dashboard range. The second query is minutes where a 1-minute sample was down. Broadband and LTE downtime from SD-WAN member logs is `faz_link_downtime_seconds` (see the FortiAnalyzer section). The inventory of those links, including vendor text from the interface alias, is already:
 
 ```promql
 fmg_device_sdwan_link{link=~"bb1|bb2|LTE"}
 ```
+
+### FortiAnalyzer monthly report
+
+The collector targets FortiAnalyzer 7.2.8 (`FAZVM64-AWS`). Log search and FortiView time bounds are strings in `FAZ_TIMEZONE` (default `Africa/Johannesburg`, which is CAT, UTC+2, no daylight-saving). ADOMs are chosen with `FAZ_ADOM_MATCH` (default `pnp`, case-insensitive `re.search`), so `pnp-sa`, `pnp-express`, `pnp-botswana`, and `pnp-hubs` are included and `root` is not.
+
+Gauges are the total for the last completed window at the last successful poll. They are not counters. Do not use `increase()` on them.
+
+| Gauge | Window | What the number is |
+|---|---|---|
+| `faz_site_*`, `faz_link_downtime_seconds`, `faz_link_events`, `faz_link_power_events`, `faz_hub_sla_*` | `FAZ_EVENT_WINDOW` (default `24h`) | Count or seconds inside that window |
+| `faz_device_cpu_percent`, `faz_device_memory_percent`, `faz_hub_cpu_percent`, `faz_hub_memory_percent`, `faz_hub_sessions` | `FAZ_PERF_WINDOW` (default `1h`) | max and avg of System performance statistics (`action=="perf-stats"`) |
+| `faz_fv_*` | `FAZ_FORTIVIEW_WINDOW` (default `7d`) | FortiView total. This FAZ keeps about 7 days of FortiView |
+
+`faz_site_availability_seen_total`, `faz_site_power_seen_total`, and `faz_site_reboot_seen_total` are counters of distinct logs seen since the exporter process started. `increase(...[$__range])` is the count in the dashboard range after the process has been up. It does not include logs from before the process started. A monthly table that must survive a restart should read the gauge when the gauge window matches the report, or keep the exporter up and use `increase()`.
+
+Link downtime pairs a down log with the next up log. An up with no earlier down in the window adds no time. A down that never comes back up is counted until the end of the window. `faz_link_events` is the number of down logs (incidents), not up logs. Divide `faz_link_downtime_seconds` by 60 for minutes.
+
+`faz_query_success{adom,query}` is 1 when that search finished. A 0 on one query does not drop the others. `faz_logsearch_truncated{adom,query}` is 1 when the search hit `FAZ_LOGSEARCH_MAX_ROWS`. `faz_report_via{adom,report,via}` is `fortiview` or `logsearch` (the traffic fallback is capped, so treat `logsearch` numbers as a sample).
+
+#### Deploy and verify
+
+```bash
+nano .env    # FAZ_ENABLED=true, FAZ_URL, FAZ_USERNAME, FAZ_PASSWORD (or FAZ_API_TOKEN)
+             # FAZ_VERIFY_SSL=false unless you have a CA. FAZ_ADOM_MATCH=pnp
+docker compose up -d --build exporter
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-login
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'subtype=="sdwan"'
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'action=="perf-stats"'
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-applications
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-sources
+```
+
+The logsearch and FortiView probes use the last 1 hour in CAT and print the first 5 rows (field names and values). They do not print the password, the API token, or the session id. If `logdesc` does not match `config/faz_events.yaml`, edit that file (it is mounted at `/config/faz_events.yaml`) and `docker compose restart exporter`.
+
+Event gauges show up after the first `FAZ_EVENT_INTERVAL` (default 15 minutes). FortiView gauges show up after `FAZ_FORTIVIEW_INTERVAL` (default 1 hour; the first run waits 30 seconds so it does not log in at the same moment as the event poll).
+
+```bash
+curl -s localhost:9877/metrics | grep -E 'faz_query_success|faz_event_poll_success|faz_fortiview_poll_success'
+curl -s localhost:9877/metrics | grep -E '^faz_site_|^faz_link_|^faz_fv_|^faz_device_cpu|^faz_hub_' | head
+```
+
+Import `grafana/dashboards/pyops-faz-report.json` (Prometheus datasource uid `pyops-prom`, same as the overview dashboard).
+
+#### PromQL
+
+1.1.1 Site availability. Devices with no matching logs are absent.
+
+```promql
+faz_site_availability_events{adom=~"pnp.*"}
+faz_site_power_events{adom=~"pnp.*"}
+faz_site_reboots{adom=~"pnp.*"}
+increase(faz_site_availability_seen_total{adom=~"pnp.*"}[$__range])
+increase(faz_site_power_seen_total{adom=~"pnp.*"}[$__range])
+increase(faz_site_reboot_seen_total{adom=~"pnp.*"}[$__range])
+```
+
+1.1.2 Broadband (`bb1`, `bb2`, `BB-VSAT` unless you change `FAZ_BROADBAND_LINKS`). Vendor is the first `vendor_rules` hit in `config/sdwan_patterns.yaml` on the alias, description, or member name. If nothing matches, the label is the member name.
+
+```promql
+topk(10, faz_link_downtime_seconds{kind="broadband"} / 60)
+faz_link_events{kind="broadband"}
+faz_link_power_events{kind="broadband"}
+```
+
+1.1.3 LTE (`FAZ_LTE_LINKS`, default `LTE`):
+
+```promql
+topk(10, faz_link_downtime_seconds{kind="lte"} / 60)
+faz_link_events{kind="lte"}
+faz_link_power_events{kind="lte"}
+```
+
+1.1.4 Hubs (`FAZ_HUB_ADOM_MATCH` default `pnp-hubs`, or a device name matching `FAZ_HUB_DEVICE_MATCH`):
+
+```promql
+faz_hub_cpu_percent{stat="max"}
+faz_hub_memory_percent{stat="max"}
+faz_hub_sessions{stat="max"}
+faz_hub_sla_latency_ms{stat="avg"}
+faz_hub_sla_jitter_ms{stat="avg"}
+faz_hub_sla_packetloss_percent{stat="avg"}
+```
+
+1.2 FortiView (per ADOM, top `FAZ_TOP_N`). Do not sum these across ADOMs: each series is already a truncated top. Category filters are `appcat=="P2P"`, `appcat=="Video/Audio"`, and `appcat=="Storage.Backup"`.
+
+```promql
+faz_fv_app_bytes
+faz_fv_app_bytes_ratio
+faz_fv_source_bytes
+faz_fv_fileshare_bytes
+faz_fv_p2p_user_bytes
+faz_fv_p2p_user_sessions
+faz_fv_video_bytes
+faz_fv_video_user_sessions
+faz_report_via
+```
+
+1.3 Device CPU and memory. The gauge is the current top 10 over `FAZ_PERF_WINDOW`. A device only has history for scrapes where it was inside that top 10:
+
+```promql
+faz_device_cpu_percent{stat="max"}
+faz_device_cpu_percent{stat="avg"}
+faz_device_memory_percent{stat="max"}
+faz_device_memory_percent{stat="avg"}
+topk(10, max_over_time(faz_device_cpu_percent{stat="max"}[$__range]))
+topk(10, max_over_time(faz_device_memory_percent{stat="max"}[$__range]))
+```
+
+1.4 Link utilisation. `direction` is `in` or `out`, `stat` is `max` or `avg`, `via` is `fortiview` when an SD-WAN or interface FortiView returned percent fields, otherwise `logs`.
+
+```promql
+faz_link_util_percent{stat="max"}
+faz_link_util_percent{stat="avg"}
+```
+
+`sap_code` is the first four characters of the device name, uppercased, when they are two letters and two digits (same rule as FortiManager).
 
 ## 5. Troubleshooting
 
@@ -315,12 +439,12 @@ fmg_device_sdwan_link{link=~"bb1|bb2|LTE"}
 | Script cannot import `pyops_helpers` | Run it from the UI/`docker compose exec runner python /scripts/x.py` (PYTHONPATH=/scripts is set in compose). |
 | Bind: port already allocated | Another service uses the port: change `EXPORTER_PORT` or `RUNNER_PORT` in .env, then `docker compose up -d`. `EXPORTER_BIND` / `RUNNER_BIND` choose the host interface (`0.0.0.0` or `127.0.0.1`). |
 | Prometheus target DOWN | From the machine that scrapes, `curl` the same URL as the target (`127.0.0.1`, `pyops-exporter`, or `<host-ip>`). See [Connect your existing Prometheus](#connect-your-existing-prometheus). |
-| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json` and select your Prometheus datasource (uid `pyops-prom`, or whichever you pick at import). Check Explore for `pyops_collector_up`. FAZ disk/log panels need `faz_stats_available 1`. |
+| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-faz-report.json`. Select your Prometheus datasource (uid `pyops-prom`, or whichever you pick at import). Check Explore for `pyops_collector_up`. FAZ disk/log panels need `faz_stats_available 1`. FAZ report tables stay empty until the first event poll (`FAZ_EVENT_INTERVAL`, default 15 minutes) or FortiView poll (`FAZ_FORTIVIEW_INTERVAL`, default 1 hour). |
 | "permission denied" on docker | Add yourself to the docker group (`sudo usermod -aG docker $USER`, re-login) or prefix with `sudo`. |
 
 ## 6. Developer notes
 
-* Offline tests (no network, no devices): `cd exporter && pip install -r requirements.txt && python -m unittest discover -s tests -v`
+* Offline tests (no network, no devices): `cd exporter && python -m pytest tests -q` or `python -m unittest discover -s tests -v`
 * One-shot print of metrics: `docker compose run --rm exporter python -m pyops_exporter --once`
 * Add a source: new module in `exporter/pyops_exporter/collectors/`, subclass `Collector`, add to `collectors/__init__.py`, add `<PREFIX>_*` vars to `.env.example`.
 * All code changes go through pull requests (no auto-merge).

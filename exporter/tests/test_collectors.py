@@ -126,6 +126,7 @@ ENV = {
     "INFOBLOX_ENABLED": "true", "INFOBLOX_URL": "https://10.2.2.2", "INFOBLOX_USERNAME": "u", "INFOBLOX_PASSWORD": "p",
     "FMG_ENABLED": "true", "FMG_URL": "https://197.98.193.232", "FMG_USERNAME": "bonginkosi.gama", "FMG_PASSWORD": "p",
     "FAZ_ENABLED": "true", "FAZ_URL": "https://10.3.3.3", "FAZ_USERNAME": "u", "FAZ_PASSWORD": "p",
+    "FAZ_BACKGROUND": "false", "FAZ_REPORTS_INLINE": "false",
     "CISCO_ENABLED": "true", "CISCO_CLIENT_ID": "id", "CISCO_CLIENT_SECRET": "s", "CISCO_CALL_PAUSE_MS": "0",
     "CISCO_SERIALS_FILE": "/nonexistent",
 }
