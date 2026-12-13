@@ -10,7 +10,10 @@ assignment, and interface alias/description (no secrets).
 
 fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
 fortianalyzer-logsearch <adom> <filter> runs one 7.2 log search over the last hour (CAT) and prints the first 5 logs.
-fortianalyzer-fortiview <adom> <view> runs one FortiView (for example top-applications) and prints the first rows.
+fortianalyzer-fortiview <adom> <view> [devid] [hours] runs one FortiView.
+  hours defaults to 1. A numeric third argument is hours when devid is omitted.
+  Example: fortianalyzer-fortiview pnp top-applications FG100E1234567890 1
+  The poll waits up to 600s (or FAZ_FORTIVIEW_TIMEOUT) and prints percentage only when it changes.
 Passwords, API tokens, and session ids are never printed.
 
 Credentials come from the container env (.env) and are never printed. Values for keys that look secret are masked.
@@ -427,11 +430,13 @@ def _faz_rows(result):
     return rows
 
 
-def _faz_poll(call, result_of, sid, url, timeout=90):
+def _faz_poll(call, result_of, sid, url, timeout=600, poll_s=5, on_change=False):
     import time
     deadline = time.monotonic() + timeout
     polls = 0
     last, code = {}, None
+    shown = None
+    seen = False
     while time.monotonic() < deadline:
         polls += 1
         resp = call("get", url, sid, apiver=3, limit=1, offset=0)
@@ -444,17 +449,20 @@ def _faz_poll(call, result_of, sid, url, timeout=90):
         pct = last.get("percentage")
         if pct is None and isinstance(last.get("data"), dict):
             pct = last["data"].get("percentage")
-        print(f"poll {polls} code={code} percentage={pct}")
+        if not on_change or not seen or pct != shown:
+            print(f"poll {polls} code={code} percentage={pct}")
+            shown = pct
+            seen = True
         try:
-            pct_n = float(pct) if pct is not None else None
+            pct_n = float(pct) if pct not in (None, "") else None
         except (TypeError, ValueError):
             pct_n = None
         if pct_n is not None and pct_n >= 100:
             return last
-        if pct_n is None and ( _faz_rows(last) or polls >= 3):
+        if pct_n is None and (_faz_rows(last) or polls >= 3):
             return last
-        time.sleep(2)
-    print("poll timed out")
+        time.sleep(poll_s)
+    print(f"poll timed out after {int(timeout)}s at percentage={shown}")
     return last
 
 
@@ -546,27 +554,66 @@ def probe_faz_logsearch(adom, filter_s):
         close()
 
 
-def probe_faz_fortiview(adom, view):
-    """Run one FortiView and print the first rows. No secrets."""
+def _faz_hours(text, default=1.0):
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _faz_metric_numbers(row):
+    """Show FortiView string counters as numbers. Leave logid and names alone."""
+    keep = {
+        "bandwidth", "sessions", "traffic_in", "traffic_out", "session_block", "session_pass",
+        "num_users", "bytes", "rcvdbyte", "sentbyte",
+    }
+    out = {}
+    for key, value in row.items():
+        if key in keep and isinstance(value, str):
+            try:
+                out[key] = float(value) if "." in value else int(value)
+            except ValueError:
+                out[key] = value
+        else:
+            out[key] = value
+    return out
+
+
+def probe_faz_fortiview(adom, view, devid="", hours=1.0):
+    """Run one FortiView and print the first rows. No secrets.
+
+    Optional devid limits the task to one FortiGate. hours is the window (default 1).
+    The poll waits up to FAZ_FORTIVIEW_TIMEOUT or 600s and prints percentage only when it changes.
+    """
     if not adom or not view:
-        print("usage: probe_endpoints.py fortianalyzer-fortiview <adom> <view>")
-        print("example: fortianalyzer-fortiview pnp-sa top-applications")
+        print("usage: probe_endpoints.py fortianalyzer-fortiview <adom> <view> [devid] [hours]")
+        print("example: fortianalyzer-fortiview pnp top-applications FG100E1234567890 1")
         return
     opened = _faz_open()
     if not opened:
         return
     call, sid, result_of, close = opened["call"], opened["sid"], opened["result_of"], opened["close"]
-    start, end = _faz_local_hour()
+    tz = _faz_tz()
+    end = datetime.now(tz).replace(microsecond=0)
+    start = end - timedelta(hours=hours)
+    start_s, end_s = start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
+    device = [{"devid": devid}] if devid else [{"devid": "All_FortiGate"}]
+    timeout = 600
+    try:
+        timeout = max(60, int(env("FAZ_FORTIVIEW_TIMEOUT", "600") or "600"))
+    except ValueError:
+        timeout = 600
     url = f"/fortiview/adom/{adom}/{view}/run"
-    print(f"adom={adom} view={view}")
-    print(f"time-range (FAZ local, probe is 1h) start={start} end={end}")
+    print(f"adom={adom} view={view} devid={devid or 'All_FortiGate'} hours={hours}")
+    print(f"time-range (FAZ local) start={start_s} end={end_s} timeout={timeout}s")
     tid = None
     try:
         resp = call(
             "add", url, sid, apiver=3,
-            device=[{"devid": "All_FortiGate"}],
+            device=device,
             limit=5,
-            **{"time-range": {"start": start, "end": end}, "sort-by": [{"field": "bandwidth", "order": "desc"}]},
+            **{"time-range": {"start": start_s, "end": end_s}, "sort-by": [{"field": "bandwidth", "order": "desc"}]},
         )
         result, code = result_of(resp)
         print(f"add fortiview -> HTTP {resp.status_code} jsonrpc code={code}")
@@ -580,10 +627,10 @@ def probe_faz_fortiview(adom, view):
             print("add returned no tid")
             return
         print(f"tid={tid}")
-        ready = _faz_poll(call, result_of, sid, f"{url}/{tid}")
+        ready = _faz_poll(call, result_of, sid, f"{url}/{tid}", timeout=timeout, poll_s=10, on_change=True)
         rows = _faz_rows(ready)
         if not rows:
-            page = call("get", f"{url}/{tid}", sid, apiver=3)
+            page = call("get", f"{url}/{tid}", sid, apiver=3, limit=5)
             body, page_code = result_of(page)
             print(f"get results -> jsonrpc code={page_code}")
             rows = _faz_rows(body)
@@ -592,7 +639,7 @@ def probe_faz_fortiview(adom, view):
             print("fields:", ", ".join(str(k) for k in rows[0].keys()))
         for i, row in enumerate(rows[:5], 1):
             print(f"\n--- row {i} ---")
-            print(json.dumps(_mask(row), indent=2, default=str)[:4000])
+            print(json.dumps(_mask(_faz_metric_numbers(row)), indent=2, default=str)[:4000])
     finally:
         if tid:
             gone = call("delete", f"{url}/{tid}", sid, apiver=3)
@@ -645,7 +692,18 @@ elif what == "fortianalyzer-logsearch":
     filt = " ".join(sys.argv[3:]) if len(sys.argv) > 3 else ""
     probe_faz_logsearch(adom, filt)
 elif what == "fortianalyzer-fortiview":
-    probe_faz_fortiview(sys.argv[2] if len(sys.argv) > 2 else "", sys.argv[3] if len(sys.argv) > 3 else "")
+    args = sys.argv[2:]
+    adom = args[0] if args else ""
+    view = args[1] if len(args) > 1 else ""
+    devid, hours = "", 1.0
+    rest = args[2:]
+    if rest and _faz_hours(rest[0], default=0) > 0 and not any(ch.isalpha() for ch in rest[0]):
+        hours = _faz_hours(rest[0], 1.0)
+    elif rest:
+        devid = rest[0]
+        if len(rest) > 1:
+            hours = _faz_hours(rest[1], 1.0)
+    probe_faz_fortiview(adom, view, devid, hours)
 elif what == "cisco":
     s = session(True)
     r = s.post(env("CISCO_TOKEN_URL", "https://id.cisco.com/oauth2/default/v1/token"), data={"grant_type": "client_credentials", "client_id": env("CISCO_CLIENT_ID", required=True), "client_secret": env("CISCO_CLIENT_SECRET", required=True)}, timeout=20)

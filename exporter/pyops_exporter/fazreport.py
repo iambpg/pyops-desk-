@@ -12,6 +12,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from prometheus_client.core import CounterMetricFamily
@@ -59,6 +60,11 @@ _DEFAULT_SEARCHES = (
     },
 )
 
+# Not site outages. 0100022902 is the FortiGate logging link to FortiAnalyzer.
+# 0100022205 is a certificate event.
+_DEFAULT_EXCLUDE_LOGID = ("0100022902", "0100022205")
+_DEFAULT_EXCLUDE_LOGDESC = ("fortianalyzer connection down", "certificate")
+
 # FortiView 7.2 view name, category filter, sort field, report id.
 FORTIVIEW_REPORTS = (
     {"report": "applications", "view": "top-applications", "filter": "", "sort": "bandwidth", "kind": "app"},
@@ -84,6 +90,8 @@ class EventSpec:
         self.down_state: list[re.Pattern] = []
         self.up_state: list[re.Pattern] = []
         self.searches: list[dict] = []
+        self.exclude_logid: set[str] = set()
+        self.exclude_logdesc: list[re.Pattern] = []
 
 
 def resolve_events_path() -> str:
@@ -106,6 +114,42 @@ def _compile_list(items, key: str) -> list[re.Pattern]:
             out.append(re.compile(pat, re.IGNORECASE))
         except re.error as e:
             log.warning("faz event pattern %s %r is not a regex (%s)", key, pat, e)
+    return out
+
+
+def _logid_set(values) -> set[str]:
+    """Match the string FAZ sends, with and without leading zeros."""
+    found = set()
+    for value in values or []:
+        text = str(value).strip()
+        if not text:
+            continue
+        found.add(text)
+        if text.isdigit():
+            found.add(text.lstrip("0") or "0")
+            found.add(text.zfill(10))
+    return found
+
+
+def log_excluded(row: dict, spec: EventSpec) -> bool:
+    """True for logs that must not count as site availability (logging link, certificates)."""
+    logid = str(row.get("logid") or "").strip()
+    if logid and _logid_set([logid]) & spec.exclude_logid:
+        return True
+    desc = str(row.get("logdesc") or "")
+    return any(cre.search(desc) for cre in spec.exclude_logdesc)
+
+
+def prepare_log(row: dict) -> dict:
+    """7.2 msg is URL-encoded. Decode it before regex matching."""
+    msg = row.get("msg")
+    if not isinstance(msg, str) or "%" not in msg:
+        return row
+    decoded = unquote(msg)
+    if decoded == msg:
+        return row
+    out = dict(row)
+    out["msg"] = decoded
     return out
 
 
@@ -141,6 +185,11 @@ def load_event_spec(path: str = "") -> EventSpec:
             spec.__dict__[key] = _compile_list(raw.get(key) or [], key)
         else:
             spec.__dict__[key] = _compile_list(_DEFAULT_LISTS[key], key)
+    spec.exclude_logid = _logid_set(raw.get("exclude_logid") if "exclude_logid" in raw else _DEFAULT_EXCLUDE_LOGID)
+    if "exclude_logdesc" in raw:
+        spec.exclude_logdesc = _compile_list(raw.get("exclude_logdesc") or [], "exclude_logdesc")
+    else:
+        spec.exclude_logdesc = _compile_list(_DEFAULT_EXCLUDE_LOGDESC, "exclude_logdesc")
     if "searches" in raw and isinstance(raw.get("searches"), dict):
         for name, item in raw["searches"].items():
             if not isinstance(item, dict):
@@ -491,6 +540,9 @@ def reduce_logs(
         for row in logs:
             if not isinstance(row, dict):
                 continue
+            row = prepare_log(row)
+            if log_excluded(row, spec):
+                continue
             dedup = dedup_key(row, None)
             if dedup in seen_local:
                 continue
@@ -811,19 +863,24 @@ def hub_device_filter(names: list[str]) -> str:
 
 
 def bytes_of(row: dict) -> float:
+    """Byte total. FortiView 7.2.8 sends bandwidth, traffic_in, and traffic_out as strings."""
     for key in ("bandwidth", "bytes", "totalbyte", "traffic"):
         num = to_float(row.get(key))
         if num is not None and num >= 0:
             return num
-    received = to_float(row.get("rcvdbyte")) or 0
-    sent = to_float(row.get("sentbyte")) or 0
+    received = to_float(row.get("traffic_in"))
+    if received is None:
+        received = to_float(row.get("rcvdbyte")) or 0
+    sent = to_float(row.get("traffic_out"))
+    if sent is None:
+        sent = to_float(row.get("sentbyte")) or 0
     if received or sent:
-        return received + sent
+        return (received or 0) + (sent or 0)
     return 0.0
 
 
 def sessions_of(row: dict) -> float:
-    for key in ("sessions", "session_count", "session", "sessions_allowed"):
+    for key in ("sessions", "session_pass", "session_count", "session", "sessions_allowed"):
         num = to_float(row.get(key))
         if num is not None and num >= 0:
             return num
@@ -831,7 +888,7 @@ def sessions_of(row: dict) -> float:
 
 
 def app_of(row: dict) -> str:
-    for key in ("appname", "app", "application"):
+    for key in ("appname", "app", "application", "app_group"):
         value = row.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -975,6 +1032,24 @@ def render_families(events: Optional[dict], fortiview: Optional[dict], totals: d
         stamp = gauge("faz_fortiview_poll_timestamp_seconds", "Unix time of the last finished FortiView poll")
         stamp.add_metric([], meta.get("fv_at") or 0)
         fams.extend([ok, stamp])
+    if meta.get("fv_duration"):
+        dur = gauge(
+            "faz_fortiview_duration_seconds",
+            "Seconds the last FortiView run for this view took, including polls until percentage 100.",
+            ["adom", "view"],
+        )
+        for (adom, view), seconds in meta["fv_duration"]:
+            dur.add_metric([adom, view], seconds)
+        fams.append(dur)
+    if meta.get("fv_success_ts"):
+        done = gauge(
+            "faz_fortiview_last_success_timestamp_seconds",
+            "Unix time when this FortiView view last returned. Cached rows stay up while a later run is still polling.",
+            ["adom", "view"],
+        )
+        for (adom, view), when in meta["fv_success_ts"]:
+            done.add_metric([adom, view], when)
+        fams.append(done)
 
     if events:
         fams.extend(_render_events(events))

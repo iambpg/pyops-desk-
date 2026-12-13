@@ -305,7 +305,7 @@ fmg_device_sdwan_link{link=~"bb1|bb2|LTE"}
 
 ### FortiAnalyzer monthly report
 
-The collector targets FortiAnalyzer 7.2.8 (`FAZVM64-AWS`). Log search and FortiView time bounds are strings in `FAZ_TIMEZONE` (default `Africa/Johannesburg`, which is CAT, UTC+2, no daylight-saving). ADOMs are chosen with `FAZ_ADOM_MATCH` (default `pnp`, case-insensitive `re.search`), so `pnp-sa`, `pnp-express`, `pnp-botswana`, and `pnp-hubs` are included and `root` is not.
+The collector targets FortiAnalyzer 7.2.8 (`FAZVM64-AWS`). Log search and FortiView time bounds are strings in `FAZ_TIMEZONE` (default `Africa/Johannesburg`, which is CAT, UTC+2, no daylight-saving). On this FAZ the ADOM is named `pnp`. The other ADOMs are `pnp-closed`, `pnp-duplicates`, `pnp-staging`, `pnp-bp-root`, and `botswana`. `FAZ_ADOMS=pnp` keeps the exact name. `FAZ_ADOM_MATCH=pnp` also matches any name containing `pnp`, and `FAZ_ADOM_EXCLUDE=closed|duplicates|staging|bp-root` drops those copies. `botswana` is not selected.
 
 Gauges are the total for the last completed window at the last successful poll. They are not counters. Do not use `increase()` on them.
 
@@ -325,18 +325,21 @@ Link downtime pairs a down log with the next up log. An up with no earlier down 
 
 ```bash
 nano .env    # FAZ_ENABLED=true, FAZ_URL, FAZ_USERNAME, FAZ_PASSWORD (or FAZ_API_TOKEN)
-             # FAZ_VERIFY_SSL=false unless you have a CA. FAZ_ADOM_MATCH=pnp
+             # FAZ_VERIFY_SSL=false unless you have a CA.
+             # FAZ_ADOMS=pnp  FAZ_ADOM_EXCLUDE=closed|duplicates|staging|bp-root
 docker compose up -d --build exporter
 docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-login
-docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'subtype=="sdwan"'
-docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'action=="perf-stats"'
-docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-applications
-docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-sources
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp 'subtype=="sdwan"'
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp 'action=="perf-stats"'
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp top-applications
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp top-applications <fortigate-serial> 1
 ```
 
-The logsearch and FortiView probes use the last 1 hour in CAT and print the first 5 rows (field names and values). They do not print the password, the API token, or the session id. If `logdesc` does not match `config/faz_events.yaml`, edit that file (it is mounted at `/config/faz_events.yaml`) and `docker compose restart exporter`.
+The logsearch probe uses the last 1 hour in CAT (timeout 600s, poll every 5s). FortiView takes longer: one device and a 1 hour window was about 155 seconds on 7.2.8, and percentage stays at 0 for most of that. The FortiView probe waits up to 600 seconds, or `FAZ_FORTIVIEW_TIMEOUT` if that is set, and prints percentage only when it changes. Optional arguments are `[devid] [hours]` (`fortianalyzer-fortiview pnp top-applications <serial> 1`). A number in the devid position is treated as hours. Passwords, tokens, and session ids are not printed. If `logdesc` does not match `config/faz_events.yaml`, edit that file (mounted at `/config/faz_events.yaml`) and `docker compose restart exporter`.
 
-Event gauges show up after the first `FAZ_EVENT_INTERVAL` (default 15 minutes). FortiView gauges show up after `FAZ_FORTIVIEW_INTERVAL` (default 1 hour; the first run waits 30 seconds so it does not log in at the same moment as the event poll).
+`0100022902` (`FortiAnalyzer connection down`, action `disconnect`) is the logging link, not a site outage. `0100022205` is a certificate event. Both are in `exclude_logid` / `exclude_logdesc` and are omitted from site availability. `msg` is URL-decoded before the regexes run.
+
+Event gauges show up after the first `FAZ_EVENT_INTERVAL` (default 15 minutes). Log search waits up to `FAZ_LOGSEARCH_TIMEOUT` (default 600s) and polls every `FAZ_LOGSEARCH_POLL_SECONDS` (default 5). FortiView views run one at a time in the background, never in parallel. Each view waits up to `FAZ_FORTIVIEW_TIMEOUT` (default 1800s) and polls every `FAZ_FORTIVIEW_POLL_SECONDS` (default 10). The pass repeats every `FAZ_FORTIVIEW_INTERVAL` (default 6 hours). Rows from the last successful view stay on `/metrics` while the next run is still polling. `faz_fortiview_duration_seconds{adom,view}` is how long that view took. `faz_fortiview_last_success_timestamp_seconds{adom,view}` is when it last returned. FortiView numeric fields (`bandwidth`, `sessions`, `traffic_in`, `traffic_out`) arrive as strings and are parsed to numbers. The application name is `app_group` on 7.2.8.
 
 ```bash
 curl -s localhost:9877/metrics | grep -E 'faz_query_success|faz_event_poll_success|faz_fortiview_poll_success'
@@ -439,7 +442,7 @@ faz_link_util_percent{stat="avg"}
 | Script cannot import `pyops_helpers` | Run it from the UI/`docker compose exec runner python /scripts/x.py` (PYTHONPATH=/scripts is set in compose). |
 | Bind: port already allocated | Another service uses the port: change `EXPORTER_PORT` or `RUNNER_PORT` in .env, then `docker compose up -d`. `EXPORTER_BIND` / `RUNNER_BIND` choose the host interface (`0.0.0.0` or `127.0.0.1`). |
 | Prometheus target DOWN | From the machine that scrapes, `curl` the same URL as the target (`127.0.0.1`, `pyops-exporter`, or `<host-ip>`). See [Connect your existing Prometheus](#connect-your-existing-prometheus). |
-| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-faz-report.json`. Select your Prometheus datasource (uid `pyops-prom`, or whichever you pick at import). Check Explore for `pyops_collector_up`. FAZ disk/log panels need `faz_stats_available 1`. FAZ report tables stay empty until the first event poll (`FAZ_EVENT_INTERVAL`, default 15 minutes) or FortiView poll (`FAZ_FORTIVIEW_INTERVAL`, default 1 hour). |
+| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-faz-report.json`. Select your Prometheus datasource (uid `pyops-prom`, or whichever you pick at import). Check Explore for `pyops_collector_up`. FAZ disk/log panels need `faz_stats_available 1`. FAZ event tables stay empty until the first event poll (`FAZ_EVENT_INTERVAL`, default 15 minutes). FortiView tables stay empty until the first view finishes (`FAZ_FORTIVIEW_TIMEOUT` can be 30 minutes; the pass repeats every 6 hours). |
 | "permission denied" on docker | Add yourself to the docker group (`sudo usermod -aG docker $USER`, re-login) or prefix with `sudo`. |
 
 ## 6. Developer notes

@@ -17,8 +17,10 @@ from prometheus_client.parser import text_string_to_metric_families  # noqa: E40
 from pyops_exporter.fazquery import count_of, percent_of, rows_of, run_fortiview, run_logsearch  # noqa: E402
 from pyops_exporter.fazreport import (  # noqa: E402
     aggregate_traffic,
+    bytes_of,
     downtime_seconds,
     finalize_events,
+    fortiview_records,
     load_event_spec,
     local_range,
     merge_counters,
@@ -84,6 +86,46 @@ class TimeAndSelection(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAZ_ADOM_MATCH": "pnp", "FAZ_ADOM_EXCLUDE": "express"}, clear=False):
             picked = select_faz_adoms(["root", "PnP-SA", "pnp-express", "pnp-hubs", "Other"])
         self.assertEqual(picked, ["PnP-SA", "pnp-hubs"])
+
+    def test_live_adom_names_keep_pnp_and_drop_copies(self):
+        env = {
+            "FAZ_ADOMS": "pnp",
+            "FAZ_ADOM_MATCH": "pnp",
+            "FAZ_ADOM_EXCLUDE": "closed|duplicates|staging|bp-root",
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            picked = select_faz_adoms([
+                "pnp", "pnp-closed", "pnp-duplicates", "pnp-staging", "pnp-bp-root", "botswana", "root",
+            ])
+        self.assertEqual(picked, ["pnp"])
+
+    def test_excludes_logging_link_and_certificate_and_decodes_msg(self):
+        spec = _spec()
+        self.assertIn("0100022902", spec.exclude_logid)
+        self.assertIn("0100022205", spec.exclude_logid)
+        start, end = T0 - 3600, T0 + 3600
+        reduced = reduce_logs(
+            {"pnp": [
+                _log(logid="0100022902", logdesc="Device offline", action="disconnect", subtype="system"),
+                _log(logid="0100022205", logdesc="Certificate will expire", msg="device down", subtype="system"),
+                _log(logid="0100040001", logdesc="Device offline", subtype="system", msg="site%20down"),
+                _log(logid="0100040701", logdesc="", msg="System%20power%20lost", subtype="system", action=""),
+            ]},
+            {"pnp": ({}, set())},
+            spec,
+            _sdwan(),
+            lambda _a, _d: False,
+            {"bb1"},
+            {"lte"},
+            start,
+            end,
+            start,
+            end,
+            CAT,
+        )
+        by_dev = {row["device"]: row for row in reduced["sites"]}
+        self.assertEqual(by_dev["ab12-edge"]["availability"], 1)
+        self.assertEqual(by_dev["ab12-edge"]["power"], 1)
 
     def test_yaml_patterns_match_7_2_wording(self):
         spec = _spec()
@@ -330,6 +372,65 @@ class JsonRpcTasks(unittest.TestCase):
         self.assertEqual(sample(text, "faz_query_success", adom="PnP", query="logsearch_sdwan"), 0.0)
         self.assertEqual(sample(text, "faz_query_success", adom="PnP", query="fortiview_applications"), 0.0)
         self.assertTrue(any("Invalid Request" in line or "-32600" in line for line in captured.output))
+
+    def test_fortiview_percentage_stays_running_at_zero_and_string_numbers(self):
+        seen = []
+
+        class Rpc:
+            def __init__(self):
+                self.steps = ["0", "0", "83", "90", "100"]
+                self.n = 0
+                self.deleted = []
+
+            def add(self, url, params=None, **kw):
+                return {"tid": 1212065280}
+
+            def call(self, method, url, params=None, **kw):
+                params = params or {}
+                row = {
+                    "app_group": "YouTube",
+                    "appcat": "Video/Audio",
+                    "bandwidth": "5000",
+                    "traffic_in": "3000",
+                    "traffic_out": "2000",
+                    "sessions": "4",
+                    "session_block": "1",
+                    "session_pass": "3",
+                    "num_users": "2",
+                    "status": {"code": 0},
+                }
+                if params.get("limit") == 1:
+                    pct = self.steps[self.n]
+                    self.n += 1
+                    seen.append(pct)
+                    data = [row] if pct == "100" else []
+                    return {
+                        "request-id": 1,
+                        "percentage": pct,
+                        "status": {"code": 0, "message": "OK"},
+                        "data": data,
+                        "return-lines": len(data),
+                    }
+                return {"percentage": "100", "status": {"code": 0}, "data": [row], "return-lines": "1"}
+
+            def delete(self, url, params=None, **kw):
+                self.deleted.append(url)
+                return {}
+
+        rpc = Rpc()
+        rows = run_fortiview(
+            rpc, "pnp", "top-applications", "",
+            "2026-12-13 19:00:00", "2026-12-13 20:00:00",
+            sort="bandwidth", limit=5, timeout=1800, pause=lambda _s: None, poll_s=10,
+        )
+        self.assertEqual(seen, ["0", "0", "83", "90", "100"])
+        self.assertEqual(rows[0]["app_group"], "YouTube")
+        parsed = fortiview_records(rows, "app")
+        self.assertEqual(parsed[0]["app"], "YouTube")
+        self.assertEqual(parsed[0]["bytes"], 5000.0)
+        self.assertEqual(parsed[0]["sessions"], 4.0)
+        self.assertEqual(rpc.deleted, ["/fortiview/adom/pnp/top-applications/run/1212065280"])
+        self.assertEqual(bytes_of({"traffic_in": "3000", "traffic_out": "2000"}), 5000.0)
 
     def test_result_object_and_list_and_error(self):
         tid = FortiRpc._result({"result": {"tid": 15}}, "/logview/adom/pnp-sa/logsearch")

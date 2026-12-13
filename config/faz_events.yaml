@@ -7,8 +7,8 @@
 #
 # Tune after the probe (it prints real logdesc/fields, never the password or token):
 #   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-login
-#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp-sa 'subtype=="sdwan"'
-#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp-sa top-applications
+#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp 'subtype=="system"'
+#   docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-fortiview pnp top-applications <devid> 1
 #
 # In YAML single quotes, \b is a regex word boundary.
 
@@ -72,6 +72,16 @@ up_state:
   - 'tunnel-up'
   - 'restored'
   - 'recovered'
+
+# Drop these from site availability. They are not a site outage.
+# 0100022902 is the FortiGate logging connection to FortiAnalyzer (action disconnect).
+# 0100022205 is a certificate event. logdesc patterns are case-insensitive regexes.
+exclude_logid:
+  - '0100022902'
+  - '0100022205'
+exclude_logdesc:
+  - 'fortianalyzer connection down'
+  - 'certificate'
 
 # window: event (FAZ_EVENT_WINDOW, default 24h) or perf (FAZ_PERF_WINDOW, default 1h).
 # perf-stats is every few minutes per FortiGate, so the default perf window stays short.
