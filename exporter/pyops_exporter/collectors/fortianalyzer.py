@@ -6,7 +6,7 @@ Background threads, so a slow log search cannot fail the scrape:
 
   FAZ_EVENT_INTERVAL (default 900s, FAZ_WORKERS):
     /logview/adom/<adom>/logsearch  (add, poll, count, page, delete)
-  FAZ_FORTIVIEW_INTERVAL (default 3600s):
+  FAZ_FORTIVIEW_INTERVAL (default 21600s, one view at a time):
     /fortiview/adom/<adom>/<view>/run  then poll .../run/<tid>
 
 Time strings are local to FAZ_TIMEZONE (default Africa/Johannesburg, CAT, UTC+2).
@@ -101,6 +101,8 @@ class FortiAnalyzerCollector(Collector):
         self._fv_polled = False
         self._fv_ok = 0
         self._fv_at = 0.0
+        self._fv_duration: dict = {}
+        self._fv_success_ts: dict = {}
 
     def collect(self) -> list:
         url, user, pw, token = self._credentials()
@@ -230,6 +232,8 @@ class FortiAnalyzerCollector(Collector):
             "fv_polled": self._fv_polled,
             "fv_ok": self._fv_ok,
             "fv_at": self._fv_at,
+            "fv_duration": list(self._fv_duration.items()),
+            "fv_success_ts": list(self._fv_success_ts.items()),
         }
 
     def _schedule(self) -> None:
@@ -281,7 +285,7 @@ class FortiAnalyzerCollector(Collector):
                     self._fv_polled = True
                     self._fv_ok = 0
                     self._fv_at = time.time()
-            if self._stop.wait(max(300, env_int("FAZ_FORTIVIEW_INTERVAL", 3600))):
+            if self._stop.wait(max(300, env_int("FAZ_FORTIVIEW_INTERVAL", 21600))):
                 return
 
     def _refresh_events(self) -> None:
@@ -292,10 +296,10 @@ class FortiAnalyzerCollector(Collector):
         perf_s = parse_window(env_str("FAZ_PERF_WINDOW", "1h"), 3600)
         ev_start_s, ev_end_s, ev_start, ev_end = local_range(event_s, tz)
         pf_start_s, pf_end_s, pf_start, pf_end = local_range(perf_s, tz)
-        timeout = env_int("FAZ_LOGSEARCH_TIMEOUT", 180)
+        timeout = env_int("FAZ_LOGSEARCH_TIMEOUT", 600)
         page = max(1, env_int("FAZ_LOGSEARCH_PAGE", 500))
         max_rows = max(1, env_int("FAZ_LOGSEARCH_MAX_ROWS", 20000))
-        poll_s = max(0.5, float(env_int("FAZ_LOGSEARCH_POLL_SECONDS", 2)))
+        poll_s = max(0.5, float(env_int("FAZ_LOGSEARCH_POLL_SECONDS", 5)))
         broadband = {item.lower() for item in env_list("FAZ_BROADBAND_LINKS", "bb1,bb2,BB-VSAT")}
         lte = {item.lower() for item in env_list("FAZ_LTE_LINKS", "LTE")}
         is_hub = hub_predicate()
@@ -336,7 +340,6 @@ class FortiAnalyzerCollector(Collector):
                         searches.append({
                             "name": "sdwan_sla", "logtype": "event", "window": "event", "filter": extra,
                         })
-                    perf_failed = False
                     for search in searches:
                         qname = f"logsearch_{search['name']}"
                         if search.get("window") == "perf":
@@ -356,10 +359,6 @@ class FortiAnalyzerCollector(Collector):
                         except Exception as e:  # noqa: BLE001
                             log.warning("faz logsearch %s %s failed: %s", adom, search["name"], e)
                             local_ok[(adom, qname)] = 0
-                            if search["name"] == "perf":
-                                perf_failed = True
-                    if perf_failed:
-                        self._perf_view_fallback(rpc, adom, pf_start_s, pf_end_s, top_n, timeout, poll_s, local_logs, local_ok)
             except Exception as e:  # noqa: BLE001
                 log.warning("faz event worker %s failed: %s", adom, e)
                 for search in spec.searches:
@@ -382,6 +381,20 @@ class FortiAnalyzerCollector(Collector):
                     logs_by_adom[adom] = rows
                     success.update(ok)
                     truncated.extend(truncs)
+        fv_timeout = env_int("FAZ_FORTIVIEW_TIMEOUT", 1800)
+        fv_poll = max(1.0, float(env_int("FAZ_FORTIVIEW_POLL_SECONDS", 10)))
+        for adom in selected:
+            if success.get((adom, "logsearch_perf")) != 0 or self._stop.is_set():
+                continue
+            try:
+                with self._rpc(self._slow_timeout()) as rpc:
+                    self._perf_view_fallback(
+                        rpc, adom, pf_start_s, pf_end_s, top_n, fv_timeout, fv_poll,
+                        logs_by_adom.setdefault(adom, []), success,
+                    )
+            except Exception as e:  # noqa: BLE001
+                log.warning("faz fortiview perf %s failed: %s", adom, e)
+                success[(adom, "fortiview_perf")] = 0
         reduced = reduce_logs(
             logs_by_adom, inventory, spec, sdwan, is_hub, broadband, lte,
             ev_start, ev_end, pf_start, pf_end, tz,
@@ -426,16 +439,22 @@ class FortiAnalyzerCollector(Collector):
         success.setdefault((adom, "fortiview_perf"), 0)
 
     def _refresh_fortiview(self) -> None:
+        """One FortiView at a time. A view on one device can take several minutes.
+
+        Cached rows from the previous successful run stay published until that
+        same view returns again. A timeout does not blank them.
+        """
         sdwan = load_sdwan_spec()
         tz = faz_timezone()
         window_s = parse_window(env_str("FAZ_FORTIVIEW_WINDOW", "7d"), 7 * 86400)
         start_s, end_s, _start, _end = local_range(window_s, tz)
         top_n = max(1, env_int("FAZ_TOP_N", 10))
-        timeout = env_int("FAZ_LOGSEARCH_TIMEOUT", 180)
+        timeout = env_int("FAZ_FORTIVIEW_TIMEOUT", 1800)
         page = max(1, env_int("FAZ_LOGSEARCH_PAGE", 500))
         max_rows = max(1, env_int("FAZ_LOGSEARCH_MAX_ROWS", 20000))
-        poll_s = max(0.5, float(env_int("FAZ_LOGSEARCH_POLL_SECONDS", 2)))
-        workers = min(16, max(1, env_int("FAZ_WORKERS", 4)))
+        poll_s = max(1.0, float(env_int("FAZ_FORTIVIEW_POLL_SECONDS", 10)))
+        log_timeout = env_int("FAZ_LOGSEARCH_TIMEOUT", 600)
+        log_poll = max(0.5, float(env_int("FAZ_LOGSEARCH_POLL_SECONDS", 5)))
         try:
             with self._rpc(self._slow_timeout()) as rpc:
                 selected = select_faz_adoms(adom_names(rpc))
@@ -447,99 +466,134 @@ class FortiAnalyzerCollector(Collector):
                 self._fv_at = time.time()
             return
 
-        def one(adom: str):
-            reports = {item["report"]: [] for item in FORTIVIEW_REPORTS}
-            via = []
-            ok: dict = {}
+        for adom in selected:
+            if self._stop.is_set():
+                return
             failed = []
-            util_rows = []
-            try:
-                with self._rpc(self._slow_timeout()) as rpc:
-                    for item in FORTIVIEW_REPORTS:
-                        qname = f"fortiview_{item['report']}"
-                        try:
-                            rows = run_fortiview(
-                                rpc, adom, item["view"], item["filter"], start_s, end_s,
-                                sort=item["sort"], limit=top_n, timeout=timeout, poll_s=poll_s,
-                            )
-                            reports[item["report"]] = fortiview_records(rows, item["kind"])
-                            ok[(adom, qname)] = 1
-                            via.append({"adom": adom, "report": item["report"], "via": "fortiview"})
-                            log.info("faz fortiview %s %s rows=%d", adom, item["view"], len(rows))
-                        except Exception as e:  # noqa: BLE001
-                            log.warning("faz fortiview %s %s failed: %s", adom, item["report"], e)
-                            ok[(adom, qname)] = 0
-                            failed.append(item)
-                    util_ok = 0
-                    for view in UTIL_VIEWS:
-                        try:
-                            rows = run_fortiview(
-                                rpc, adom, view, "", start_s, end_s,
-                                sort="bandwidth", limit=max(top_n * 4, 20), timeout=timeout, poll_s=poll_s,
-                            )
-                        except Exception as e:  # noqa: BLE001
-                            log.debug("faz fortiview util %s/%s failed: %s", adom, view, e)
-                            continue
-                        parsed = util_rows_from(rows, adom, sdwan)
-                        if parsed:
-                            util_rows = parsed
-                            util_ok = 1
-                            log.info("faz fortiview util %s/%s rows=%d", adom, view, len(parsed))
-                            break
-                    ok[(adom, "fortiview_util")] = util_ok
-                    if failed:
-                        try:
-                            traffic, _trunc = run_logsearch(
-                                rpc, adom, "traffic", "", start_s, end_s,
-                                timeout=timeout, page=page, max_rows=max_rows, poll_s=poll_s,
-                            )
-                            ok[(adom, "logsearch_traffic")] = 1
-                            for item in failed:
-                                reports[item["report"]] = aggregate_traffic(traffic, item["report"])
-                                via.append({"adom": adom, "report": item["report"], "via": "logsearch"})
-                            log.info("faz traffic fallback %s rows=%d reports=%s", adom, len(traffic), ",".join(i["report"] for i in failed))
-                        except Exception as e:  # noqa: BLE001
-                            log.warning("faz traffic fallback %s failed: %s", adom, e)
-                            ok[(adom, "logsearch_traffic")] = 0
-            except Exception as e:  # noqa: BLE001
-                log.warning("faz fortiview worker %s failed: %s", adom, e)
-                for item in FORTIVIEW_REPORTS:
-                    ok.setdefault((adom, f"fortiview_{item['report']}"), 0)
-            return reports, via, ok, util_rows
-
-        merged = {item["report"]: [] for item in FORTIVIEW_REPORTS}
-        via_rows = []
-        success: dict = {}
-        util_all = []
-        if selected:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = {pool.submit(one, adom): adom for adom in selected}
-                for fut in as_completed(futures):
-                    adom = futures[fut]
-                    try:
-                        reports, via, ok, util_rows = fut.result()
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("faz fortiview worker %s crashed: %s", adom, e)
-                        for item in FORTIVIEW_REPORTS:
-                            success[(adom, f"fortiview_{item['report']}")] = 0
-                        continue
-                    success.update(ok)
-                    via_rows.extend(via)
-                    util_all.extend(util_rows)
-                    for name, rows in reports.items():
-                        for row in rows:
-                            row = dict(row)
-                            row["adom"] = adom
-                            merged[name].append(row)
-        snapshot = self._trim_fortiview(merged, top_n)
-        snapshot["via"] = via_rows
-        snapshot["util"] = self._trim_util(util_all, top_n)
+            for item in FORTIVIEW_REPORTS:
+                if self._stop.is_set():
+                    return
+                qname = f"fortiview_{item['report']}"
+                label_view = item["report"]
+                t0 = time.monotonic()
+                try:
+                    with self._rpc(self._slow_timeout()) as rpc:
+                        rows = run_fortiview(
+                            rpc, adom, item["view"], item["filter"], start_s, end_s,
+                            sort=item["sort"], limit=top_n, timeout=timeout, poll_s=poll_s,
+                        )
+                    dur = time.monotonic() - t0
+                    records = fortiview_records(rows, item["kind"])
+                    self._publish_fortiview(adom, item["report"], records, dur, True, "fortiview", top_n)
+                    with self._lock:
+                        self._fv_success[(adom, qname)] = 1
+                    log.info("faz fortiview %s %s rows=%d in %.0fs", adom, label_view, len(rows), dur)
+                except Exception as e:  # noqa: BLE001
+                    dur = time.monotonic() - t0
+                    log.warning("faz fortiview %s %s failed after %.0fs: %s", adom, label_view, dur, e)
+                    with self._lock:
+                        self._fv_duration[(adom, label_view)] = dur
+                        self._fv_success[(adom, qname)] = 0
+                        self._fv_polled = True
+                    failed.append(item)
+            if self._stop.is_set():
+                return
+            self._run_util_views(adom, sdwan, start_s, end_s, top_n, timeout, poll_s)
+            if failed and not self._stop.is_set():
+                self._traffic_fallback(adom, failed, start_s, end_s, top_n, log_timeout, log_poll, page, max_rows)
         with self._lock:
-            self._fortiview = snapshot
-            self._fv_success = success
             self._fv_polled = True
             self._fv_ok = 1
             self._fv_at = time.time()
+
+    def _publish_fortiview(self, adom, report, records, duration, ok, via, top_n) -> None:
+        """Replace one ADOM's rows for one report. Other reports and ADOMs stay cached."""
+        stamped = []
+        for row in records:
+            row = dict(row)
+            row["adom"] = adom
+            stamped.append(row)
+        with self._lock:
+            snap = dict(self._fortiview or {})
+            for item in FORTIVIEW_REPORTS:
+                snap.setdefault(item["report"], [])
+            snap.setdefault("via", [])
+            snap.setdefault("util", [])
+            if ok:
+                kept = [row for row in snap.get(report, []) if row.get("adom") != adom]
+                snap[report] = kept + stamped
+                via_rows = [row for row in snap["via"] if not (row.get("adom") == adom and row.get("report") == report)]
+                via_rows.append({"adom": adom, "report": report, "via": via})
+                snap["via"] = via_rows
+                self._fv_success_ts[(adom, report)] = time.time()
+            self._fv_duration[(adom, report)] = duration
+            trimmed = self._trim_fortiview(snap, top_n)
+            trimmed["via"] = snap.get("via") or []
+            trimmed["util"] = snap.get("util") or []
+            self._fortiview = trimmed
+            self._fv_polled = True
+
+    def _run_util_views(self, adom, sdwan, start_s, end_s, top_n, timeout, poll_s) -> None:
+        t0 = time.monotonic()
+        parsed = []
+        used = ""
+        try:
+            with self._rpc(self._slow_timeout()) as rpc:
+                for view in UTIL_VIEWS:
+                    if self._stop.is_set():
+                        return
+                    try:
+                        rows = run_fortiview(
+                            rpc, adom, view, "", start_s, end_s,
+                            sort="bandwidth", limit=max(top_n * 4, 20), timeout=timeout, poll_s=poll_s,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        log.info("faz fortiview util %s/%s failed: %s", adom, view, e)
+                        continue
+                    parsed = util_rows_from(rows, adom, sdwan)
+                    if parsed:
+                        used = view
+                        break
+        except Exception as e:  # noqa: BLE001
+            log.warning("faz fortiview util %s failed: %s", adom, e)
+        dur = time.monotonic() - t0
+        with self._lock:
+            self._fv_duration[(adom, "util")] = dur
+            self._fv_success[(adom, "fortiview_util")] = 1 if parsed else 0
+            self._fv_polled = True
+            if parsed:
+                self._fv_success_ts[(adom, "util")] = time.time()
+                snap = dict(self._fortiview or {})
+                others = [row for row in (snap.get("util") or []) if row.get("adom") != adom]
+                snap["util"] = others + parsed
+                for item in FORTIVIEW_REPORTS:
+                    snap.setdefault(item["report"], [])
+                snap.setdefault("via", [])
+                trimmed = self._trim_fortiview(snap, top_n)
+                trimmed["via"] = snap.get("via") or []
+                trimmed["util"] = self._trim_util(snap["util"], top_n)
+                self._fortiview = trimmed
+                log.info("faz fortiview util %s/%s rows=%d in %.0fs", adom, used, len(parsed), dur)
+
+    def _traffic_fallback(self, adom, failed, start_s, end_s, top_n, timeout, poll_s, page, max_rows) -> None:
+        t0 = time.monotonic()
+        try:
+            with self._rpc(self._slow_timeout()) as rpc:
+                traffic, _trunc = run_logsearch(
+                    rpc, adom, "traffic", "", start_s, end_s,
+                    timeout=timeout, page=page, max_rows=max_rows, poll_s=poll_s,
+                )
+        except Exception as e:  # noqa: BLE001
+            log.warning("faz traffic fallback %s failed: %s", adom, e)
+            with self._lock:
+                self._fv_success[(adom, "logsearch_traffic")] = 0
+            return
+        log.info("faz traffic fallback %s rows=%d in %.0fs", adom, len(traffic), time.monotonic() - t0)
+        with self._lock:
+            self._fv_success[(adom, "logsearch_traffic")] = 1
+        for item in failed:
+            records = aggregate_traffic(traffic, item["report"])
+            self._publish_fortiview(adom, item["report"], records, time.monotonic() - t0, True, "logsearch", top_n)
 
     def _trim_fortiview(self, merged: dict, top_n: int) -> dict:
         out = {}

@@ -128,15 +128,20 @@ def device_rows(rpc, adom: str) -> list[dict]:
     return [row for row in data if isinstance(row, dict)]
 
 
-def _poll(rpc, url: str, timeout: float, pause: Pause, poll_s: float) -> dict:
+def _poll(rpc, url: str, timeout: float, pause: Pause, poll_s: float, on_percentage: Optional[Callable[[object], None]] = None) -> dict:
+    """Poll until percentage is 100. A reported 0 is still running (7.2.8 stays at 0 for minutes)."""
     deadline = time.monotonic() + timeout
     polls = 0
     last: dict = {}
+    seen = None
     params = {"apiver": 3, "limit": 1, "offset": 0}
     while True:
         polls += 1
         last = rpc.call("get", url, params)
         pct = percent_of(last)
+        if on_percentage is not None and pct != seen:
+            on_percentage(pct)
+            seen = pct
         if pct is not None and pct >= 100:
             return last
         if pct is None and (rows_of(last) or polls >= 3):
@@ -184,11 +189,11 @@ def run_logsearch(
     start: str,
     end: str,
     *,
-    timeout: float = 180,
+    timeout: float = 600,
     page: int = 500,
     max_rows: int = 20000,
     pause: Pause = time.sleep,
-    poll_s: float = 2,
+    poll_s: float = 5,
 ) -> tuple[list[dict], bool]:
     """Return (rows, truncated). Raises ApiError when the task cannot be created or finished."""
     url = f"/logview/adom/{adom}/logsearch"
@@ -254,9 +259,9 @@ def run_fortiview(
     *,
     sort: str = "bandwidth",
     limit: int = 10,
-    timeout: float = 180,
+    timeout: float = 1800,
     pause: Pause = time.sleep,
-    poll_s: float = 2,
+    poll_s: float = 10,
 ) -> list[dict]:
     """Run one FortiView and return data rows. Raises ApiError on failure."""
     url = f"/fortiview/adom/{adom}/{view}/run"
@@ -284,7 +289,10 @@ def run_fortiview(
         raise ApiError(f"fortiview {adom}/{view} returned no tid")
     task = f"{url}/{tid}"
     try:
-        ready = _poll(rpc, task, timeout, pause, poll_s)
+        ready = _poll(
+            rpc, task, timeout, pause, poll_s,
+            on_percentage=lambda pct: log.info("faz fortiview %s/%s percentage=%s", adom, view, pct),
+        )
         full = rpc.call("get", task, {"apiver": 3, "limit": max(1, limit)})
         rows = rows_of(full) or rows_of(ready)
         return rows
