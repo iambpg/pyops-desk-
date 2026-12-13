@@ -29,10 +29,13 @@ from ..base import Collector
 from ..config import env_bool, env_int, env_list, env_str, env_verify, require
 from ..fortirpc import FortiRpc
 from ..http import ApiError, Client
+from ..monthstate import broadband_lte, get_store, is_ha_secondary
 from ..sdwan import (
     derive_template_status,
     format_links,
+    layout_label,
     link_for_member,
+    load_pattern_names,
     load_sdwan_spec,
     normalize_install_status,
     pattern_name,
@@ -534,6 +537,67 @@ def fetch_sdwan_members(rpc: FortiRpc, device: str) -> tuple[list, str]:
     return [], "error" if saw_error else "absent"
 
 
+def parse_sdwan_health(payload) -> list[dict]:
+    """FortiGate monitor virtual-wan/health-check body -> interface status rows.
+
+    Each row is {interface, status: up|down, sla_met: True|False|None}.
+    Read-only. Unknown shapes return an empty list.
+    """
+    found = []
+
+    def walk(node, key_name=""):
+        if isinstance(node, list):
+            for item in node:
+                walk(item, key_name)
+            return
+        if not isinstance(node, dict):
+            return
+        status = node.get("status")
+        if isinstance(status, str) and key_name and status.lower() in ("up", "down", "error", "dead", "alive"):
+            sla = node.get("sla_targets_met", node.get("sla_targets"))
+            met = None
+            if isinstance(sla, list) and sla:
+                flags = []
+                for item in sla:
+                    if isinstance(item, bool):
+                        flags.append(item)
+                    elif isinstance(item, (int, float)) or (isinstance(item, str) and item.strip().lstrip("-").isdigit()):
+                        flags.append(int(item) == 1)
+                if flags:
+                    met = all(flags)
+            found.append({
+                "interface": key_name,
+                "status": "down" if status.lower() in ("down", "error", "dead") else "up",
+                "sla_met": met,
+            })
+            return
+        for key, value in node.items():
+            if key in ("status", "http_status", "serial", "version", "action"):
+                continue
+            if isinstance(value, (dict, list)):
+                walk(value, str(key))
+
+    walk(payload)
+    return found
+
+
+def fetch_sdwan_health(rpc: FortiRpc, device: str) -> list[dict]:
+    """Read-only proxy get of the FortiGate SD-WAN health-check monitor API."""
+    if not device or "/" in device:
+        return []
+    result = rpc.call(
+        "exec",
+        "/sys/proxy/json",
+        data={
+            "action": "get",
+            "resource": "/api/v2/monitor/virtual-wan/health-check",
+            "target": [f"device/{device}"],
+        },
+    )
+    data = result.get("data") if isinstance(result, dict) else None
+    return parse_sdwan_health(data if data is not None else result)
+
+
 def fetch_interface_vendors(rpc: FortiRpc, device: str) -> dict[str, str]:
     """interface name -> alias, or description when alias is empty."""
     for tmpl in INTERFACE_URLS:
@@ -801,6 +865,7 @@ class FortiManagerCollector(Collector):
                         device_state.append({
                             "adom": adom, "name": raw_name, "model": model, "sap": sap,
                             "conf": conf_h, "db": db_h,
+                            "up": cs == "up", "secondary": is_ha_secondary(d),
                         })
                 devices_by_adom[adom] = dev_names
                 insync_g.add_metric([adom], insync_n)
@@ -819,6 +884,19 @@ class FortiManagerCollector(Collector):
                 per_adom, insync_g, summary, conn, sync, modified, up_info, sync_status, sync_counts_g,
                 adom_ok, by_model, ha_by_model, units_by_model, dev_info,
             ])
+            try:
+                get_store(self.shared).observe_sites(
+                    [
+                        {
+                            "device": item["name"], "adom": item["adom"],
+                            "up": item.get("up"), "secondary": item.get("secondary"),
+                        }
+                        for item in device_state
+                    ],
+                    time.time(),
+                )
+            except Exception as e:  # noqa: BLE001 - availability must not drop device metrics
+                log.warning("fmg site availability observe failed: %s", e)
 
             if (extenders_on or sdwan_on) and self._detail_due():
                 try:
@@ -843,6 +921,29 @@ class FortiManagerCollector(Collector):
                         self._sdwan_mem_ok = 0
                         self._sdwan_pkg_ok = 0
         fams.extend(self._detail_families(extenders_on, sdwan_on))
+        if self._sdwan_devices or self._ext_rows:
+            try:
+                links = []
+                for row in self._sdwan_devices:
+                    for link_row in row.get("link_rows") or []:
+                        links.append({
+                            "adom": link_row.get("adom") or row.get("adom"),
+                            "device": link_row.get("device") or row.get("device"),
+                            "line": link_row.get("link"),
+                            "interface": link_row.get("interface"),
+                            "alias": link_row.get("vendor") or "",
+                            "sap_code": link_row.get("sap_code") or row.get("sap_code") or "",
+                        })
+                extenders = [
+                    {"adom": row["adom"], "device": row["device"], "name": row["extender"]}
+                    for row in self._ext_rows
+                ]
+                broadband, lte = broadband_lte()
+                get_store(self.shared).set_inventory(
+                    links, extenders, load_sdwan_spec(), time.time(), broadband, lte,
+                )
+            except Exception as e:  # noqa: BLE001
+                log.warning("fmg link inventory store failed: %s", e)
         return fams
 
     def _detail_due(self) -> bool:
@@ -995,6 +1096,8 @@ class FortiManagerCollector(Collector):
             mem_ok = 0
         else:
             mem_ok = 1
+        if sdwan_on and env_bool("FMG_SDWAN_HEALTH_ENABLED", False) and spec is not None:
+            self._store_health(rpc, devices_out, spec)
         log.info(
             "fmg detail: extenders %d (adom-wide %s); sdwan devices %d; template failures=%s member failures=%d",
             len(ext_rows), ",".join(adom_wide) if adom_wide else "(none)", len(devices_out), tmpl_ok == 0, mem_fail,
@@ -1004,6 +1107,36 @@ class FortiManagerCollector(Collector):
             "templates": templates, "packages": packages,
             "tmpl_ok": tmpl_ok, "mem_ok": mem_ok, "pkg_ok": pkg_ok,
         }
+
+    def _store_health(self, rpc, devices_out, spec) -> None:
+        """Optional read-only FortiGate health-check. Off unless FMG_SDWAN_HEALTH_ENABLED=true."""
+        names = []
+        for row in devices_out:
+            dev = row.get("device")
+            if dev:
+                names.append((row.get("adom") or "", dev))
+        if not names:
+            return
+        workers = max(1, env_int("FMG_SDWAN_HEALTH_WORKERS", detail_workers()))
+        broadband, lte = broadband_lte()
+        store = get_store(self.shared)
+
+        def one(adom, dev):
+            return adom, dev, fetch_sdwan_health(rpc, dev)
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(one, adom, dev): (adom, dev) for adom, dev in names}
+            for fut in as_completed(futures):
+                adom, dev = futures[fut]
+                try:
+                    adom, dev, samples = fut.result()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("fmg sdwan health %s/%s failed: %s", adom, dev, e)
+                    continue
+                try:
+                    store.observe_health(dev, adom, samples, spec, time.time(), broadband, lte)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("fmg sdwan health store %s/%s failed: %s", adom, dev, e)
 
     def _detail_families(self, extenders_on: bool, sdwan_on: bool) -> list:
         fams = []
@@ -1075,6 +1208,20 @@ class FortiManagerCollector(Collector):
                         continue
                     seen_link.add(key)
                     link_g.add_metric(list(key), 1)
+            layout_counts: Counter = Counter()
+            names = load_pattern_names()
+            spec = load_sdwan_spec()
+            for row in self._sdwan_devices:
+                link_set = {part for part in (row.get("links") or "").split(",") if part}
+                named = layout_label(row.get("model") or "", link_set, spec, names)
+                layout_counts[(row["adom"], named, row["model"], row.get("links") or "")] += 1
+            layout_g = gauge(
+                "fmg_sdwan_layout_devices",
+                "Devices by SD-WAN pattern size (config/sdwan_pattern_names.yaml, else the raw link set)",
+                ["adom", "pattern", "model", "links"],
+            )
+            for (adom, pattern, model, links), n in sorted(layout_counts.items()):
+                layout_g.add_metric([adom, pattern, model, links], n)
             combo_g = gauge(
                 "fmg_sdwan_link_combo_devices",
                 "Devices with this detected SD-WAN link combination",
@@ -1127,7 +1274,7 @@ class FortiManagerCollector(Collector):
             qok.add_metric(["sdwan_members"], self._sdwan_mem_ok)
             qok.add_metric(["packages"], self._sdwan_pkg_ok)
             fams.extend([
-                pattern_g, pattern_n, combo_g, combo_link_g, link_g, tmpl_g, tmpl_n, tmpl_status_g, tmpl_status_n, pkg_g,
+                pattern_g, pattern_n, layout_g, combo_g, combo_link_g, link_g, tmpl_g, tmpl_n, tmpl_status_g, tmpl_status_n, pkg_g,
             ])
             used = True
         if used:

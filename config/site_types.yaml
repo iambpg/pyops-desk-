@@ -1,0 +1,26 @@
+# Site type from the FortiGate device name. First matching rule wins.
+# Patterns are case-insensitive regexes. Edit and restart the exporter:
+#   docker compose restart exporter
+#
+# \b around dc and ro avoids matching those letters inside another word.
+# Widen the DC/Hub pattern here if your hub names do not use those tokens.
+
+fallback: Supermarket
+
+rules:
+  - type: Clothing
+    pattern: 'cloth|clothing'
+  - type: Express
+    pattern: 'express'
+  - type: Hyper
+    pattern: 'hyper'
+  - type: Family
+    pattern: 'family'
+  - type: Market
+    pattern: 'mmarket|market'
+  - type: Local
+    pattern: 'local'
+  - type: Liquor
+    pattern: 'liquor'
+  - type: DC/Hub
+    pattern: 'hub|\bdc\b|\bro\b'

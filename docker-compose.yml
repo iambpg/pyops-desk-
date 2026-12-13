@@ -30,9 +30,11 @@ services:
       # host bind of 127.0.0.1 would make Docker's port proxy miss the socket.
       EXPORTER_BIND: "0.0.0.0"
       EXPORTER_PORT: ${EXPORTER_PORT:-9877}
+      PYOPS_STATE_PATH: /data/pyops_state.db
     volumes:
       - ./config:/config:ro        # serials.txt for Cisco coverage checks
       - ./certs:/certs:ro          # optional CA bundles, e.g. DNAC_VERIFY_SSL=/certs/internal-ca.pem
+      - exporter-state:/data       # SQLite month accumulators (pyops_state.db)
     ports:
       - "${EXPORTER_BIND:-0.0.0.0}:${EXPORTER_PORT:-9877}:${EXPORTER_PORT:-9877}"
     read_only: true
@@ -68,3 +70,4 @@ services:
 volumes:
   runner-data:
   textfile:
+  exporter-state:

@@ -14,14 +14,26 @@ link_rules:
   VSAT: ["vsat"]
   MPLS: ["mpls"]
 
-# First match wins. The FortiAnalyzer report tests these against the interface
-# alias, then the description, then the member name. No match -> member name.
-# FortiManager still stores the raw alias as the vendor label.
+# First match wins. Names are the service-report vendors. The FortiAnalyzer
+# report tests alias, then description, then member name. No match on an LTE
+# or FortiExtender interface becomes "Fortigate LTE" in the month store.
+# FortiManager fmg_device_sdwan_link still stores the raw alias as vendor.
+# Put the more specific ISP before Fortigate LTE.
 vendor_rules:
-  Liquid: ["liquid"]
-  Vodacom: ["vodacom", "\\bvoda\\b"]
-  MTN: ["\\bmtn\\b"]
-  Paratus: ["paratus"]
+  "DFA Fiber": ["\\bdfa\\b"]
+  "VOConnect MW": ["voconnect"]
+  "Link Africa Fiber": ["link.?africa"]
+  "Paratus VSAT": ["paratus"]
+  "Comsol MW": ["comsol"]
+  "Vodacom MW": ["vodacom", "\\bvoda\\b"]
+  "Openserve Fiber": ["openserve"]
+  "MTN MW": ["\\bmtn\\b"]
+  "Liquid Fiber": ["liquid"]
+  "Nerospec LTE": ["nerospec"]
+  "Huge Connect": ["huge.?connect", "\\bhuge\\b"]
+  "Expedite LTE": ["expedite"]
+  "Waterfall Networks": ["waterfall"]
+  "Fortigate LTE": ["fortigate.?lte", "fgt.?lte", "\\bfext\\b", "\\bfxt\\b"]
   Rain: ["\\brain\\b"]
   Telkom: ["telkom"]
   Seacom: ["seacom"]

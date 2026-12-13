@@ -9,8 +9,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY pyops_exporter ./pyops_exporter
 
-# run as non-root
-RUN useradd --system --uid 10001 --no-create-home exporter
+# run as non-root; /data is the named volume for the month store
+RUN useradd --system --uid 10001 --no-create-home exporter \
+    && mkdir -p /data \
+    && chown exporter:exporter /data
 USER exporter
 
 ENV EXPORTER_BIND=0.0.0.0 \

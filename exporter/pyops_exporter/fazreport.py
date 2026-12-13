@@ -43,6 +43,11 @@ _DEFAULT_LISTS = {
     "perf": ["system performance statistics", "perf-stats"],
     "down_state": [r"\bdown\b", r"\bdead\b", r"\bfail", "tunnel-down", "not meet", "violat"],
     "up_state": [r"\bup\b", r"\balive\b", r"\bpass(ed)?\b", "tunnel-up", "restored", "recovered"],
+    # Monthly link store. Real SD-WAN log samples are not confirmed yet; edit faz_events.yaml.
+    "sdwan_down": [r"status changed from up to down", r"\bto down\b", r"member status.*\bdown\b", r"health-?check.*\bdown\b"],
+    "sdwan_up": [r"status changed from down to up", r"\bto up\b", r"member status.*\bup\b", r"health-?check.*\bup\b"],
+    "sla_fail": [r"not met", r"not meet", r"sla-fail", r"sla fail", r"sla failed"],
+    "sla_pass": [r"sla met", r"sla-pass", r"sla pass", r"sla restored"],
 }
 _DEFAULT_SEARCHES = (
     {"name": "perf", "logtype": "event", "window": "perf", "filter": 'action=="perf-stats"'},
@@ -70,10 +75,12 @@ FORTIVIEW_REPORTS = (
     {"report": "applications", "view": "top-applications", "filter": "", "sort": "bandwidth", "kind": "app"},
     {"report": "sources", "view": "top-sources", "filter": "", "sort": "bandwidth", "kind": "source"},
     {"report": "fileshare", "view": "top-applications", "filter": 'appcat=="Storage.Backup"', "sort": "bandwidth", "kind": "app"},
+    {"report": "fileshare_users", "view": "top-sources", "filter": 'appcat=="Storage.Backup"', "sort": "bandwidth", "kind": "user_bytes"},
     {"report": "p2p_bytes", "view": "top-sources", "filter": 'appcat=="P2P"', "sort": "bandwidth", "kind": "user_bytes"},
     {"report": "p2p_sessions", "view": "top-sources", "filter": 'appcat=="P2P"', "sort": "sessions", "kind": "user_sessions"},
     {"report": "video_apps", "view": "top-applications", "filter": 'appcat=="Video/Audio"', "sort": "bandwidth", "kind": "app"},
     {"report": "video_users", "view": "top-sources", "filter": 'appcat=="Video/Audio"', "sort": "sessions", "kind": "user_sessions"},
+    {"report": "video_user_bytes", "view": "top-sources", "filter": 'appcat=="Video/Audio"', "sort": "bandwidth", "kind": "user_bytes"},
 )
 UTIL_VIEWS = ("sdwan-performance", "top-interfaces", "interface-bandwidth")
 PERF_VIEWS = ("resource-usage", "system-resource")
@@ -89,6 +96,10 @@ class EventSpec:
         self.perf: list[re.Pattern] = []
         self.down_state: list[re.Pattern] = []
         self.up_state: list[re.Pattern] = []
+        self.sdwan_down: list[re.Pattern] = []
+        self.sdwan_up: list[re.Pattern] = []
+        self.sla_fail: list[re.Pattern] = []
+        self.sla_pass: list[re.Pattern] = []
         self.searches: list[dict] = []
         self.exclude_logid: set[str] = set()
         self.exclude_logdesc: list[re.Pattern] = []
@@ -930,11 +941,11 @@ def aggregate_traffic(rows: list[dict], report: str) -> list[dict]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if report == "fileshare" and not _cat_match(row, "storage.backup", "storage", "file"):
+        if report in ("fileshare", "fileshare_users") and not _cat_match(row, "storage.backup", "storage", "file"):
             continue
         if report in ("p2p_bytes", "p2p_sessions") and not _cat_match(row, "p2p"):
             continue
-        if report in ("video_apps", "video_users") and not _cat_match(row, "video/audio", "video"):
+        if report in ("video_apps", "video_users", "video_user_bytes") and not _cat_match(row, "video/audio", "video"):
             continue
         selected.append(row)
     buckets: dict[tuple, dict] = {}
@@ -1271,6 +1282,16 @@ def _render_fortiview(snapshot: dict) -> list:
         "Top Video/Audio users by sessions over FAZ_FORTIVIEW_WINDOW. Gauge.",
         ["adom", "user"],
     )
+    share_users = gauge(
+        "faz_fv_fileshare_user_bytes",
+        "Top file-sharing users by bytes over FAZ_FORTIVIEW_WINDOW. Gauge. FortiView keeps about 7 days.",
+        ["adom", "user"],
+    )
+    video_users_b = gauge(
+        "faz_fv_video_user_bytes",
+        "Top Video/Audio users by bytes over FAZ_FORTIVIEW_WINDOW. Gauge. FortiView keeps about 7 days.",
+        ["adom", "user"],
+    )
     via = gauge(
         "faz_report_via",
         "1 when this report was filled from FortiView or from the capped logsearch fallback.",
@@ -1284,6 +1305,8 @@ def _render_fortiview(snapshot: dict) -> list:
         sources.add_metric([row["adom"], label(row["source"])], row["bytes"])
     for row in snapshot.get("fileshare") or []:
         fileshare.add_metric([row["adom"], label(row["app"])], row["bytes"])
+    for row in snapshot.get("fileshare_users") or []:
+        share_users.add_metric([row["adom"], label(row["user"])], row["bytes"])
     for row in snapshot.get("p2p_bytes") or []:
         p2p_b.add_metric([row["adom"], label(row["user"])], row["bytes"])
     for row in snapshot.get("p2p_sessions") or []:
@@ -1292,9 +1315,11 @@ def _render_fortiview(snapshot: dict) -> list:
         video_b.add_metric([row["adom"], label(row["app"])], row["bytes"])
     for row in snapshot.get("video_users") or []:
         video_s.add_metric([row["adom"], label(row["user"])], row["sessions"])
+    for row in snapshot.get("video_user_bytes") or []:
+        video_users_b.add_metric([row["adom"], label(row["user"])], row["bytes"])
     for row in snapshot.get("via") or []:
         via.add_metric([row["adom"], row["report"], row["via"]], 1)
-    return [apps, ratio, sources, fileshare, p2p_b, p2p_s, video_b, video_s, via]
+    return [apps, ratio, sources, fileshare, share_users, p2p_b, p2p_s, video_b, video_s, video_users_b, via]
 
 
 def _render_util(rows: list[dict], via: str):

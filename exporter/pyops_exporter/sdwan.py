@@ -217,6 +217,65 @@ def normalize_install_status(value) -> str:
     return _INSTALL_COMPACT.get(text, "unknown")
 
 
+def resolve_pattern_names_path() -> str:
+    """Optional display names for a model plus an exact link set."""
+    from .config import env_str
+
+    explicit = env_str("FMG_SDWAN_PATTERN_NAMES")
+    if explicit:
+        return explicit
+    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "config", "sdwan_pattern_names.yaml"))
+    for path in ("/config/sdwan_pattern_names.yaml", repo, "config/sdwan_pattern_names.yaml"):
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def load_pattern_names(path: str = "") -> list[Pattern]:
+    """Names from config/sdwan_pattern_names.yaml. Empty when the file is absent."""
+    path = path or resolve_pattern_names_path()
+    if not path or not os.path.isfile(path):
+        return []
+    try:
+        import yaml
+        with open(path, encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
+    except (OSError, Exception) as e:  # noqa: BLE001
+        log.warning("sdwan pattern names %s unreadable: %s", path, e)
+        return []
+    if not isinstance(raw, dict):
+        return []
+    names = []
+    for item in raw.get("patterns") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        try:
+            model = re.compile(str(item.get("model") or ""), re.IGNORECASE)
+        except re.error as e:
+            log.warning("sdwan pattern name %s model is not a regex (%s)", item.get("name"), e)
+            continue
+        links = item.get("links") or []
+        if isinstance(links, str):
+            links = [part.strip() for part in links.split(",") if part.strip()]
+        names.append(Pattern(str(item["name"]), model, frozenset(str(x) for x in links)))
+    return names
+
+
+def layout_label(model: str, links: set[str], spec: SdwanSpec, names: list[Pattern]) -> str:
+    """Pattern size for the template-layout table.
+
+    The optional names file wins, then a pattern in sdwan_patterns.yaml.
+    An unmatched combination is the raw link set (bb1,LTE), not 'unclassified'.
+    """
+    for pat in names:
+        if pat.model.search(model or "") and pat.links == set(links):
+            return pat.name
+    named = pattern_name(model, set(links), [], spec)
+    if named and named != "unclassified":
+        return named
+    return format_links(set(links)) or "none"
+
+
 def derive_template_status(conf: str, db: str) -> str:
     """Status when the wanprof scope member has no install/sync field.
 

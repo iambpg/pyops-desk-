@@ -1,0 +1,10 @@
+# Link availability SLA. A link breaches when its month availability percent
+# is strictly below the threshold. LINK_SLA_AVAILABILITY_PERCENT in .env
+# overrides default_availability_percent. Per-line values here override both.
+#
+# 99.5 is a placeholder. Replace it with the contracted figure.
+# Line names are the sdwan_patterns labels: bb1, bb2, LTE, BB-VSAT, VSAT, MPLS.
+
+default_availability_percent: 99.5
+
+lines: {}

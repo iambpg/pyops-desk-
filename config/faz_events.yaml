@@ -73,6 +73,33 @@ up_state:
   - 'restored'
   - 'recovered'
 
+# Monthly link store. These are separate from down_state / up_state so an SLA
+# miss is degradation, not downtime. Real sdwan log samples are not confirmed
+# yet; adjust after fortianalyzer-logsearch pnp 'subtype=="sdwan"'.
+sdwan_down:
+  - 'status changed from up to down'
+  - '\bto down\b'
+  - 'member status.*\bdown\b'
+  - 'health-check.*\bdown\b'
+  - 'health check.*\bdown\b'
+sdwan_up:
+  - 'status changed from down to up'
+  - '\bto up\b'
+  - 'member status.*\bup\b'
+  - 'health-check.*\bup\b'
+  - 'health check.*\bup\b'
+sla_fail:
+  - 'not met'
+  - 'not meet'
+  - 'sla-fail'
+  - 'sla fail'
+  - 'sla failed'
+sla_pass:
+  - 'sla met'
+  - 'sla-pass'
+  - 'sla pass'
+  - 'sla restored'
+
 # Drop these from site availability. They are not a site outage.
 # 0100022902 is the FortiGate logging connection to FortiAnalyzer (action disconnect).
 # 0100022205 is a certificate event. logdesc patterns are case-insensitive regexes.

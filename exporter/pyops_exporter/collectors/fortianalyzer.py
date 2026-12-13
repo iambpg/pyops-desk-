@@ -400,6 +400,14 @@ class FortiAnalyzerCollector(Collector):
             ev_start, ev_end, pf_start, pf_end, tz,
         )
         final = finalize_events(reduced, top_n)
+        try:
+            from ..monthstate import broadband_lte, get_store
+            bb, lte_names = broadband_lte()
+            get_store(self.shared).ingest_logs(
+                logs_by_adom, inventory, spec, sdwan, tz, bb, lte_names, time.time(),
+            )
+        except Exception as e:  # noqa: BLE001 - month totals must not drop the window gauges
+            log.warning("faz month state ingest failed: %s", e)
         keys = final.pop("counter_keys", {})
         final["truncated"] = truncated
         final["util_via"] = "logs"
@@ -599,8 +607,9 @@ class FortiAnalyzerCollector(Collector):
         out = {}
         fields = {
             "applications": "bytes", "sources": "bytes", "fileshare": "bytes",
+            "fileshare_users": "bytes",
             "p2p_bytes": "bytes", "p2p_sessions": "sessions",
-            "video_apps": "bytes", "video_users": "sessions",
+            "video_apps": "bytes", "video_users": "sessions", "video_user_bytes": "bytes",
         }
         for name, field in fields.items():
             grouped: dict[str, list] = {}

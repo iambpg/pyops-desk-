@@ -209,7 +209,7 @@ class DowntimeAndLinks(unittest.TestCase):
         wan = links[("wan1", "broadband")]
         self.assertEqual(wan["downtime"], 600)
         self.assertEqual(wan["events"], 1)
-        self.assertEqual(wan["vendor"], "Vodacom")
+        self.assertEqual(wan["vendor"], "Vodacom MW")
         self.assertEqual(wan["power"], 1)
         lte_row = links[("lte1", "lte")]
         self.assertAlmostEqual(lte_row["downtime"], 3600, places=3)
@@ -251,8 +251,9 @@ class DowntimeAndLinks(unittest.TestCase):
 
     def test_vendor_rules_and_member_fallback(self):
         spec = _sdwan()
-        self.assertEqual(vendor_for_text("Liquid Fiber", spec), "Liquid")
-        self.assertEqual(vendor_for_text("Paratus VSAT", spec), "Paratus")
+        self.assertEqual(vendor_for_text("Liquid Fiber", spec), "Liquid Fiber")
+        self.assertEqual(vendor_for_text("Paratus VSAT", spec), "Paratus VSAT")
+        self.assertEqual(vendor_for_text("Vodacom MW", spec), "Vodacom MW")
         self.assertEqual(vendor_for_text("wan1", spec), "")
 
     def test_counter_counts_a_log_once_and_keeps_power_and_reboot(self):
@@ -541,6 +542,15 @@ class JsonRpcTasks(unittest.TestCase):
         apps = aggregate_traffic(logs, "applications")
         names = {row["app"] for row in apps}
         self.assertIn("HTTPS", names)
+        users = aggregate_traffic(
+            [{"app": "SMB", "appcat": "Storage.Backup", "user": "carol", "bandwidth": 40}],
+            "fileshare_users",
+        )
+        self.assertEqual(users[0]["user"], "carol")
+        self.assertEqual(users[0]["bytes"], 40)
+        video_users = aggregate_traffic(logs, "video_user_bytes")
+        self.assertEqual(video_users[0]["user"], "10.1.1.9")
+        self.assertEqual(video_users[0]["bytes"], 900)
 
 
 class CollectorInline(unittest.TestCase):
