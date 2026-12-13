@@ -1,0 +1,28 @@
+# Optional override. Attach exporter and runner to the Docker network your existing
+# Prometheus container is already on, so it can scrape:
+#   pyops-exporter:9877    pyops-runner:8088
+#
+# Does nothing unless you pass this file. The plain `docker compose up -d` path is unchanged.
+#
+#   PROM_DOCKER_NETWORK=monitoring \
+#     docker compose -f docker-compose.yml -f docker-compose.prometheus-net.yml up -d
+#
+# PROM_DOCKER_NETWORK must be the name of a network that already exists
+# (`docker network ls`). Container names stay pyops-exporter and pyops-runner.
+
+services:
+  exporter:
+    container_name: pyops-exporter
+    networks:
+      - default
+      - prometheus
+  runner:
+    container_name: pyops-runner
+    networks:
+      - default
+      - prometheus
+
+networks:
+  prometheus:
+    name: ${PROM_DOCKER_NETWORK:?Set PROM_DOCKER_NETWORK to the existing Docker network your Prometheus container is attached to}
+    external: true

@@ -1,0 +1,4 @@
+# Cisco serial numbers to check for coverage + EoX (one per line, optional ",label").
+# Serials from DNAC inventory are added automatically when CISCO_SERIALS_FROM_DNAC=true.
+# Example (delete the leading # to use):
+# FOC1234ABCD,CPT-MP-AGG-VSS-1

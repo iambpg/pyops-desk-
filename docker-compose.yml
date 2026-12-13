@@ -1,0 +1,70 @@
+# PyOps Desk - Docker Compose bundle
+#
+#   docker compose up -d --build
+#       exporter  (Prometheus /metrics, published on EXPORTER_BIND:EXPORTER_PORT, default 0.0.0.0:9877)
+#       runner    (script scheduler + web UI, published on RUNNER_BIND:RUNNER_PORT, default 0.0.0.0:8088)
+#
+# This project does not run Prometheus or Grafana. Scrape these two ports from the
+# Prometheus you already have. See prometheus/scrape-snippet.yml.
+#
+# Optional: if that Prometheus is a container on this host, attach these services to
+# its Docker network (container names stay pyops-exporter and pyops-runner):
+#
+#   PROM_DOCKER_NETWORK=<network> \
+#     docker compose -f docker-compose.yml -f docker-compose.prometheus-net.yml up -d
+#
+# All settings and secrets come from ./.env (chmod 600). In .env every $ inside a value must be written as $$.
+name: pyops-desk
+
+services:
+  exporter:
+    build: ./exporter
+    image: pyops-desk/exporter:0.1.0
+    container_name: pyops-exporter
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Africa/Johannesburg}
+      # EXPORTER_BIND in .env is the host interface the published port binds to.
+      # Inside the container the process must listen on 0.0.0.0, otherwise a
+      # host bind of 127.0.0.1 would make Docker's port proxy miss the socket.
+      EXPORTER_BIND: "0.0.0.0"
+      EXPORTER_PORT: ${EXPORTER_PORT:-9877}
+    volumes:
+      - ./config:/config:ro        # serials.txt for Cisco coverage checks
+      - ./certs:/certs:ro          # optional CA bundles, e.g. DNAC_VERIFY_SSL=/certs/internal-ca.pem
+    ports:
+      - "${EXPORTER_BIND:-0.0.0.0}:${EXPORTER_PORT:-9877}:${EXPORTER_PORT:-9877}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    # If hostname targets fail DNS inside Docker, prefer IPs in .env. Or pin resolvers:
+    # dns:
+    #   - 10.x.x.x
+
+  runner:
+    build: ./runner
+    image: pyops-desk/runner:0.1.0
+    container_name: pyops-runner
+    restart: unless-stopped
+    env_file: .env                 # scripts read credentials from the environment (never hard-code them)
+    environment:
+      TZ: ${TZ:-Africa/Johannesburg}
+      SCRIPTS_DIR: /scripts
+      PYTHONPATH: /scripts         # lets scripts `from pyops_helpers import ...`
+      # Same split as the exporter: RUNNER_BIND publishes the host port; the
+      # process listens on 0.0.0.0:${RUNNER_PORT} (default 8088, including /metrics).
+      RUNNER_PORT: ${RUNNER_PORT:-8088}
+    volumes:
+      - ./scripts:/scripts:ro
+      - runner-data:/data          # run history + logs
+      - textfile:/textfile         # scripts write *.prom here; served on the runner's /metrics
+      - ./certs:/certs:ro
+    ports:
+      - "${RUNNER_BIND:-0.0.0.0}:${RUNNER_PORT:-8088}:${RUNNER_PORT:-8088}"
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  runner-data:
+  textfile:
