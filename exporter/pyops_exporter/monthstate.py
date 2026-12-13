@@ -531,22 +531,23 @@ def link_kind(line: str, broadband: set[str], lte: set[str]) -> str:
     return "other"
 
 
-def report_vendor(alias: str, description: str, interface: str, line: str, spec: SdwanSpec) -> str:
-    """First vendor_rules hit on alias, description, then interface.
+_EXTENDER_IFACE = re.compile(r"fext|fxt|fortiextender", re.I)
 
-    Unmatched LTE / FortiExtender interfaces are 'Fortigate LTE', the name
-    used in the service report.
+
+def report_vendor(description: str, interface: str, line: str, spec: SdwanSpec, extender: bool = False) -> str:
+    """Vendor from the FortiGate interface description.
+
+    vendor_rules map that text onto the service-report name. An unmatched
+    description is kept as written. An empty description is 'unknown', except
+    LTE carried by a FortiExtender, which is 'Fortigate LTE'.
     """
-    for text in (alias, description, interface):
-        found = vendor_for_text(text or "", spec)
-        if found:
-            return found
-    blob_text = " ".join(p for p in (alias, description, interface, line) if p)
-    if re.search(r"fext|fxt|fortigate\s*lte|fgt\s*lte", blob_text, re.I):
+    text = (description or "").strip()
+    if text:
+        return vendor_for_text(text, spec) or text
+    blob = f"{interface or ''} {line or ''}"
+    if extender or _EXTENDER_IFACE.search(blob):
         return "Fortigate LTE"
-    if (line or "").lower() == "lte" or re.search(r"\blte\b|\bmodem\b", interface or "", re.I):
-        return "Fortigate LTE"
-    return alias or description or interface or "unknown"
+    return "unknown"
 
 
 def link_action(row: dict, spec, text: str) -> str:
@@ -723,13 +724,15 @@ class StateStore:
             interface = str(item.get("interface") or "")
             if not device or not line:
                 continue
-            vendor = report_vendor(
-                str(item.get("alias") or item.get("vendor") or ""),
-                str(item.get("description") or ""),
-                interface,
-                line,
-                spec,
-            )
+            vendor = str(item.get("vendor") or "").strip()
+            if not vendor:
+                vendor = report_vendor(
+                    str(item.get("description") or ""),
+                    interface,
+                    line,
+                    spec,
+                    extender=bool(item.get("extender")),
+                )
             kind = link_kind(line, broadband, lte)
             sap = sap_code(device) or str(item.get("sap_code") or "")
             key = (adom, device, line, interface or line)
@@ -761,6 +764,12 @@ class StateStore:
                 )
                 for month_v, adom, device, line, interface, vendor, kind, sap, site in rows:
                     self._ensure_link_cursor(adom, device, line, interface, site, sap, vendor, kind, now)
+                    if vendor and vendor != "unknown":
+                        self._exec(
+                            """UPDATE link_month SET vendor=?
+                               WHERE month=? AND adom=? AND device=? AND line=? AND member=?""",
+                            (vendor, month_v, adom, device, line, interface),
+                        )
 
     def ingest_logs(self, logs_by_adom: dict, inventory: dict, spec, sdwan: SdwanSpec, tz, broadband: set[str], lte: set[str], now: float) -> None:
         events = []
@@ -801,9 +810,8 @@ class StateStore:
                 member = member_of(row, iface)
                 line = link_of(iface, member, sdwan) if (iface or member) else ""
                 if action and line and member:
-                    alias = row.get("alias") if isinstance(row.get("alias"), str) else ""
                     desc = row.get("description") if isinstance(row.get("description"), str) else ""
-                    vendor = report_vendor(alias, desc, iface or member, line, sdwan)
+                    vendor = report_vendor(desc, iface or member, line, sdwan)
                     events.append({
                         "kind": action, "ts": ts, "dedup": action + "|" + dedup,
                         "adom": adom_l, "device": dev, "sap": sap, "site": site,
@@ -842,7 +850,7 @@ class StateStore:
                 line = link_for_member({"interface": iface, "zone": "", "comment": ""}, spec)
                 if not line:
                     continue
-                vendor = report_vendor("", "", iface, line, spec)
+                vendor = report_vendor("", iface, line, spec)
                 kind = link_kind(line, broadband, lte)
                 status = sample.get("status")
                 action = "down" if status == "down" else "up" if status == "up" else ""

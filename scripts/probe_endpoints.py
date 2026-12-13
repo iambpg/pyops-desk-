@@ -1,12 +1,13 @@
 """READ-ONLY API shape probe. Prints the structure (keys, types, truncated sample) of the responses the
 exporter relies on, so you can verify endpoints/versions on YOUR systems and paste the output back for tuning.
 
-  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan|fortianalyzer-login|fortianalyzer-logsearch|fortianalyzer-fortiview [SERIAL|ADOM|DEVICE]
+  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan|fortimanager-descriptions|fortianalyzer-login|fortianalyzer-logsearch|fortianalyzer-fortiview [SERIAL|ADOM|DEVICE]
 
 fortimanager-extenders prints keys only (no values, no secrets) for the FortiExtender candidate
 URLs against one ADOM and one device. Optional second argument is an ADOM name (for example pnp-sa).
-fortimanager-sdwan <device> prints that device's SD-WAN member interface/zone names, template
-assignment, and interface alias/description (no secrets).
+fortimanager-sdwan <device> prints that device's serial, SD-WAN member interface/zone names,
+template assignment, and interface description (no secrets). The vendor label uses description, not alias.
+fortimanager-descriptions [adom] lists distinct interface descriptions in pnp ADOMs, with counts.
 
 fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
 fortianalyzer-logsearch <adom> <filter> runs one 7.2 log search over the last hour (CAT) and prints the first 5 logs.
@@ -252,13 +253,17 @@ def probe_fmg_sdwan(device):
         result, _code = result_of(adom_resp)
         names = [a.get("name") for a in (result.get("data") or []) if isinstance(a, dict) and a.get("name")]
         adom = ""
+        serial = ""
         for name in names:
-            found, code = result_of(call("get", f"/dvmdb/adom/{name}/device", sid, filter=["name", "==", device], fields=["name"]))
+            found, code = result_of(call("get", f"/dvmdb/adom/{name}/device", sid, filter=["name", "==", device], fields=["name", "sn"]))
             rows = found.get("data") or []
-            if code == 0 and any(isinstance(d, dict) and d.get("name") == device for d in rows):
+            hit = next((d for d in rows if isinstance(d, dict) and d.get("name") == device), None)
+            if code == 0 and hit:
                 adom = name
+                serial = str(hit.get("sn") or "")
                 break
         print(f"device={device}")
+        print(f"serial={serial or '(none)'}")
         print(f"adom={adom or '(not found)'}")
         if not adom:
             return
@@ -297,6 +302,135 @@ def probe_fmg_sdwan(device):
                 desc = item.get("description")
                 comment = item.get("comment")
                 print(f"  interface={iface!r} zone={zone!r} alias={alias!r} description={desc!r} comment={comment!r}")
+    finally:
+        call("exec", "/sys/logout", sid)
+
+
+def _map_description(text, rules):
+    """First vendor_rules hit, else the raw description, else unknown."""
+    raw = (text or "").strip()
+    if not raw:
+        return "unknown"
+    for name, patterns in rules:
+        for cre in patterns:
+            if cre.search(raw):
+                return name
+    return raw
+
+
+def _load_vendor_rules():
+    import os
+    import re
+    path = (env("FMG_SDWAN_PATTERNS") or "").strip()
+    candidates = [path, "/config/sdwan_patterns.yaml", os.path.join(os.path.dirname(__file__), "..", "config", "sdwan_patterns.yaml")]
+    raw = None
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            try:
+                import yaml
+                with open(candidate, encoding="utf-8") as fh:
+                    raw = yaml.safe_load(fh) or {}
+                break
+            except Exception as exc:
+                print(f"vendor rules {candidate} unreadable: {exc}")
+                return []
+    rules = []
+    body = (raw or {}).get("vendor_rules") or {}
+    if isinstance(body, dict):
+        for name, pats in body.items():
+            compiled = []
+            for pat in pats if isinstance(pats, list) else [pats]:
+                if isinstance(pat, str) and pat.strip():
+                    try:
+                        compiled.append(re.compile(pat, re.I))
+                    except re.error as exc:
+                        print(f"vendor rule {name} {pat!r} skipped: {exc}")
+            if compiled:
+                rules.append((str(name), compiled))
+    return rules
+
+
+def probe_fmg_descriptions(adom_arg):
+    """Distinct interface descriptions per pnp ADOM, with counts. No secrets.
+
+    The vendor column is what the exporter will use: a vendor_rules name when
+    the description matches, the raw description otherwise, or unknown.
+    """
+    s = session(False)
+    url = env("FMG_URL", required=True).rstrip("/") + "/jsonrpc"
+    rules = _load_vendor_rules()
+
+    def call(method, path, sid=None, **extra):
+        req = {"id": 1, "jsonrpc": "2.0", "method": method, "params": [dict({"url": path}, **extra)]}
+        if sid:
+            req["session"] = sid
+        return s.post(url, json=req, timeout=60)
+
+    def result_of(resp):
+        try:
+            body = resp.json()
+        except ValueError:
+            return {}, None
+        results = body.get("result") if isinstance(body, dict) else None
+        result = results[0] if isinstance(results, list) and results and isinstance(results[0], dict) else (results if isinstance(results, dict) else {})
+        status = result.get("status") if isinstance(result, dict) else None
+        code = status.get("code") if isinstance(status, dict) else None
+        return result, code
+
+    login = call("exec", "/sys/login/user", data={"user": env("FMG_USERNAME", required=True), "passwd": env("FMG_PASSWORD", required=True)})
+    print(f"login -> HTTP {login.status_code}")
+    try:
+        sid = login.json().get("session")
+    except ValueError:
+        print("login response was not JSON")
+        return
+    if not sid:
+        print("login returned no session")
+        return
+    try:
+        adom_resp = call("get", "/dvmdb/adom", sid, fields=["name"])
+        result, _code = result_of(adom_resp)
+        names = [a.get("name") for a in (result.get("data") or []) if isinstance(a, dict) and a.get("name")]
+        if adom_arg:
+            picked = [n for n in names if n == adom_arg] or [adom_arg]
+        else:
+            picked = [n for n in names if "pnp" in n.lower()]
+        print(f"adoms: {', '.join(picked) if picked else '(none)'}")
+        for adom in picked:
+            dev_resp = call("get", f"/dvmdb/adom/{adom}/device", sid, fields=["name", "sn"])
+            found, code = result_of(dev_resp)
+            devices = [d for d in (found.get("data") or []) if isinstance(d, dict) and d.get("name")]
+            print(f"\n=== {adom} devices={len(devices)} jsonrpc code={code}")
+            counts = {}
+            for dev in devices:
+                name = dev.get("name")
+                serial = dev.get("sn") or ""
+                got, icode = result_of(call(
+                    "get", f"/pm/config/device/{name}/global/system/interface", sid,
+                    fields=["name", "description"],
+                ))
+                rows = got.get("data") or []
+                if icode not in (0, None) or not isinstance(rows, list) or not rows:
+                    got, icode = result_of(call(
+                        "get", f"/pm/config/device/{name}/vdom/root/system/interface", sid,
+                        fields=["name", "description"],
+                    ))
+                    rows = got.get("data") or []
+                if not isinstance(rows, list):
+                    print(f"  device={name} serial={serial or '(none)'} interfaces=error code={icode}")
+                    continue
+                print(f"  device={name} serial={serial or '(none)'} interfaces={len(rows)}")
+                for item in rows:
+                    if not isinstance(item, dict):
+                        continue
+                    desc = item.get("description")
+                    text = desc.strip() if isinstance(desc, str) else ""
+                    key = text or "(empty)"
+                    slot = counts.setdefault(key, {"n": 0, "vendor": _map_description(text, rules)})
+                    slot["n"] += 1
+            print("descriptions:")
+            for text, slot in sorted(counts.items(), key=lambda kv: (-kv[1]["n"], kv[0].lower())):
+                print(f"  {slot['n']:5d}  vendor={slot['vendor']!r}  description={text!r}")
     finally:
         call("exec", "/sys/logout", sid)
 
@@ -702,6 +836,8 @@ if __name__ == "__main__":
         probe_fmg_extenders(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "fortimanager-sdwan":
         probe_fmg_sdwan(sys.argv[2] if len(sys.argv) > 2 else "")
+    elif what == "fortimanager-descriptions":
+        probe_fmg_descriptions(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "faz":
         forti("FAZ")
     elif what == "fortianalyzer-login":

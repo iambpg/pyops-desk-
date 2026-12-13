@@ -185,7 +185,7 @@ class StorePersistence(unittest.TestCase):
                 "devname": "ab12-edge", "devid": "FGT1", "subtype": "sdwan",
                 "logdesc": "Member status changed", "status": "down",
                 "msg": "Member(wan1): status changed from up to down",
-                "interface": "wan1", "member": "wan1", "alias": "Vodacom MW",
+                "interface": "wan1", "member": "wan1", "alias": "ignore-alias", "description": "Vodacom MW",
                 "logid": "1", "eventtime": int(t0 * 1_000_000_000),
             }
             up = dict(down, status="up", msg="Member(wan1): status changed from down to up", eventtime=int((t0 + 600) * 1_000_000_000), logid="2")
@@ -225,8 +225,8 @@ class StorePersistence(unittest.TestCase):
             store = self._store(path, months=1)
             store.set_inventory(
                 [
-                    {"device": "ab12-edge", "adom": "pnp", "line": "bb1", "interface": "wan1", "alias": "Liquid Fiber"},
-                    {"device": "ab12-edge", "adom": "pnp", "line": "LTE", "interface": "lte1", "alias": ""},
+                    {"device": "ab12-edge", "adom": "pnp", "line": "bb1", "interface": "wan1", "description": "Liquid Fiber"},
+                    {"device": "ab12-edge", "adom": "pnp", "line": "LTE", "interface": "fext", "description": ""},
                 ],
                 [{"device": "cd34-shop", "adom": "pnp", "name": "FX1"}],
                 spec,
@@ -236,8 +236,11 @@ class StorePersistence(unittest.TestCase):
             )
             vendors = sorted(row[0] for row in store._db.execute("SELECT vendor FROM inventory"))
             self.assertEqual(vendors, ["Fortigate LTE", "Fortigate LTE", "Liquid Fiber"])
-            self.assertEqual(report_vendor("Vodacom MW", "", "wan1", "bb1", spec), "Vodacom MW")
-            self.assertEqual(report_vendor("", "", "lte1", "LTE", spec), "Fortigate LTE")
+            self.assertEqual(report_vendor("Vodacom MW", "wan1", "bb1", spec), "Vodacom MW")
+            self.assertEqual(report_vendor("Some Local ISP", "wan1", "bb1", spec), "Some Local ISP")
+            self.assertEqual(report_vendor("", "wan1", "bb1", spec), "unknown")
+            self.assertEqual(report_vendor("", "fext", "LTE", spec), "Fortigate LTE")
+            self.assertEqual(report_vendor("", "lte1", "LTE", spec), "unknown")
             store._db.execute(
                 "INSERT INTO site_month (month, adom, device, site, sap_code, site_type, operating_minutes) VALUES ('2026-04','pnp','old','old','','Supermarket',5)"
             )

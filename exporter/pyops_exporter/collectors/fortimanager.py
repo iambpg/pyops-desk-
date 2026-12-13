@@ -29,7 +29,7 @@ from ..base import Collector
 from ..config import env_bool, env_int, env_list, env_str, env_verify, require
 from ..fortirpc import FortiRpc
 from ..http import ApiError, Client
-from ..monthstate import broadband_lte, get_store, is_ha_secondary
+from ..monthstate import broadband_lte, get_store, is_ha_secondary, report_vendor
 from ..sdwan import (
     derive_template_status,
     format_links,
@@ -599,7 +599,11 @@ def fetch_sdwan_health(rpc: FortiRpc, device: str) -> list[dict]:
 
 
 def fetch_interface_vendors(rpc: FortiRpc, device: str) -> dict[str, str]:
-    """interface name -> alias, or description when alias is empty."""
+    """interface name -> description text. Alias is not the vendor source.
+
+    An interface with an empty description is stored as "" so the caller can
+    label it unknown (or Fortigate LTE for a FortiExtender).
+    """
     for tmpl in INTERFACE_URLS:
         rows, kind = rpc_get_kind(
             rpc, tmpl.format(device=device), fields=["name", "alias", "description"]
@@ -610,11 +614,8 @@ def fetch_interface_vendors(rpc: FortiRpc, device: str) -> dict[str, str]:
         for row in rows:
             if not isinstance(row, dict) or not row.get("name"):
                 continue
-            alias = row.get("alias")
             desc = row.get("description")
-            text = alias.strip() if isinstance(alias, str) else ""
-            if not text and isinstance(desc, str):
-                text = desc.strip()
+            text = desc.strip() if isinstance(desc, str) else ""
             vendors[str(row["name"]).strip()] = text
         if vendors:
             return vendors
@@ -931,7 +932,8 @@ class FortiManagerCollector(Collector):
                             "device": link_row.get("device") or row.get("device"),
                             "line": link_row.get("link"),
                             "interface": link_row.get("interface"),
-                            "alias": link_row.get("vendor") or "",
+                            "description": link_row.get("description") or "",
+                            "vendor": link_row.get("vendor") or "",
                             "sap_code": link_row.get("sap_code") or row.get("sap_code") or "",
                         })
                 extenders = [
@@ -1075,15 +1077,17 @@ class FortiManagerCollector(Collector):
                         detected.append(link)
                     if not link:
                         continue
-                    vendor = vendors.get(iface, "")
-                    if not vendor:
+                    desc = vendors.get(iface, "")
+                    if iface and not desc:
                         for key, value in vendors.items():
                             if key.lower() == iface.lower():
-                                vendor = value
+                                desc = value
                                 break
+                    vendor = report_vendor(desc, iface, link, spec)
                     link_rows.append({
                         "adom": adom, "device": label(dev), "sap_code": sap, "link": link,
-                        "interface": label(iface, ""), "vendor": label(vendor, ""),
+                        "interface": label(iface, ""), "description": desc,
+                        "vendor": label(vendor, "unknown"),
                     })
                 link_set = set(detected)
                 links = format_links(link_set)
@@ -1173,7 +1177,7 @@ class FortiManagerCollector(Collector):
             combo_links: dict[tuple, set] = {}
             link_g = gauge(
                 "fmg_device_sdwan_link",
-                "SD-WAN member link with interface and vendor text",
+                "SD-WAN member link. vendor is the interface description, mapped through sdwan_patterns vendor_rules",
                 ["adom", "device", "sap_code", "link", "interface", "vendor"],
             )
             tmpl_g = gauge("fmg_device_sdwan_template", "SD-WAN template assignment", ["adom", "device", "template"])

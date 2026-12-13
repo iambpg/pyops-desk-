@@ -14,10 +14,10 @@ link_rules:
   VSAT: ["vsat"]
   MPLS: ["mpls"]
 
-# First match wins. Names are the service-report vendors. The FortiAnalyzer
-# report tests alias, then description, then member name. No match on an LTE
-# or FortiExtender interface becomes "Fortigate LTE" in the month store.
-# FortiManager fmg_device_sdwan_link still stores the raw alias as vendor.
+# First match wins. The vendor label is the FortiGate interface description
+# (not the alias). These patterns map that text onto the service-report name.
+# An unmatched description is kept as written. An empty description is
+# unknown, except a FortiExtender LTE interface, which is Fortigate LTE.
 # Put the more specific ISP before Fortigate LTE.
 vendor_rules:
   "DFA Fiber": ["\\bdfa\\b"]

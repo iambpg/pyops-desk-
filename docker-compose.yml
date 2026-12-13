@@ -59,6 +59,7 @@ services:
       RUNNER_PORT: ${RUNNER_PORT:-8088}
     volumes:
       - ./scripts:/scripts:ro
+      - ./config:/config:ro        # so probe_endpoints.py can read sdwan_patterns.yaml
       - runner-data:/data          # run history + logs
       - textfile:/textfile         # scripts write *.prom here; served on the runner's /metrics
       - ./certs:/certs:ro

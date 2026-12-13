@@ -431,7 +431,8 @@ def member_of(row: dict, interface: str) -> str:
 
 
 def vendor_of(row: dict, member: str, spec: SdwanSpec) -> str:
-    for key in ("alias", "description", "comment", "interface", "srcintf", "member"):
+    """Prefer the interface description. Alias is only a fallback for older logs."""
+    for key in ("description", "alias", "comment", "interface", "srcintf", "member"):
         value = row.get(key)
         if isinstance(value, dict):
             value = value.get("name")

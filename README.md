@@ -434,7 +434,13 @@ Site downtime from FortiManager `conn_status` counts only inside `config/site_op
 
 Link down/up and SLA degradation are paired from FortiAnalyzer SD-WAN logs. The matchers `sdwan_down`, `sdwan_up`, `sla_fail`, and `sla_pass` in `config/faz_events.yaml` are guesses until a real log sample is pasted back from the probe. SLA misses are degradation, not downtime. `FMG_SDWAN_HEALTH_ENABLED=false` skips the optional read-only FortiGate health-check proxy.
 
-Vendor names for the month store come from `vendor_rules` in `config/sdwan_patterns.yaml` (alias, then description, then interface). An LTE or FortiExtender interface with no rule match is `Fortigate LTE`. `fmg_device_sdwan_link` still shows the raw alias. QTY links is the current month's SD-WAN member inventory. A FortiExtender is counted as Fortigate LTE only when that device does not already have an LTE member classified as Fortigate LTE.
+The vendor label is the FortiGate interface **description**, not the alias. `vendor_rules` in `config/sdwan_patterns.yaml` map that text onto the report names (Fortigate LTE, DFA Fiber, Vodacom MW, and the rest). An unmatched description is kept as written. An empty description is `unknown`. A FortiExtender LTE interface with no description is `Fortigate LTE`. The same label is used on `fmg_device_sdwan_link`, `pyops_link_*`, and `pyops_vendor_*`. QTY links is the current month's SD-WAN member inventory. A FortiExtender is counted as Fortigate LTE only when that device does not already have an LTE member classified as Fortigate LTE.
+
+```bash
+docker compose exec runner python /scripts/probe_endpoints.py fortimanager-descriptions pnp
+```
+
+That prints each device name and serial, then the distinct descriptions in the ADOM with counts and the vendor name the exporter will use. Shop hours stay 00:00-24:00 until you edit `config/site_operating_hours.yaml`.
 
 `LINK_SLA_AVAILABILITY_PERCENT` (default 99.5) is a placeholder. A link is `pyops_link_sla_breach` 1 when its availability is strictly below that, unless `config/link_sla.yaml` sets a per-line value. Pattern sizes for section 2.4.1 come from `config/sdwan_pattern_names.yaml`. Small - ntt vsat and Small - vsat are the same link set in the report (`bb1,bb2,VSAT`); the first entry wins. Anything else is labelled with the raw link set.
 
