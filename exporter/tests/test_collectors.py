@@ -143,8 +143,10 @@ class AllCollectors(unittest.TestCase):
 
     def test_all_sources_parse_and_unique_series(self):
         engine, text = self.run_all()
-        for name, st in engine.states.items():
-            self.assertEqual(st.up, 1, f"{name} failed: {st.last_error}")
+        for collector in engine.collectors:
+            st = engine.states[collector.name]
+            if collector.enabled:
+                self.assertEqual(st.up, 1, f"{collector.name} failed: {st.last_error}")
         seen = Counter()
         names = set()
         for fam in text_string_to_metric_families(text):

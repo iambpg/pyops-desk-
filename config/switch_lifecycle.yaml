@@ -1,0 +1,48 @@
+# Switch lifecycle for Section 5.3. Keys match the NetBox part number, then the
+# model name (case-insensitive). class is legacy or new. Anything else is
+# shown as Unclassified.
+#
+# Dates are the report values and are the fallback when CISCO_API_ENABLED is
+# false or the EoX API returns nothing for that PID. The API result wins when
+# it has a date. Edit and restart the exporter.
+
+legacy:
+  - model: SG300-28PP-K9
+    end_of_sale: 2018-10-04
+    end_of_vulnerability_support: 2019-10-04
+    end_of_hw_support: 2023-10-31
+  - model: WS-C2960-24-S
+    end_of_sale: 2014-10-31
+    end_of_vulnerability_support: 2017-10-30
+    end_of_hw_support: 2019-10-31
+  - model: WS-C2960S-24PS-L
+    end_of_sale: 2015-11-06
+    end_of_vulnerability_support: 2018-11-05
+    end_of_hw_support: 2020-11-30
+  - model: WS-C3560-24PS-S
+    end_of_sale: 2016-06-14
+    end_of_vulnerability_support: 2017-06-14
+    end_of_hw_support: 2021-06-30
+  - model: WS-C3560CX-8TC-S
+    end_of_sale: 2016-10-30
+    end_of_vulnerability_support: 2019-10-30
+    end_of_hw_support: 2021-10-31
+  - model: WS-C3560G-24PS-S
+    end_of_sale: 2013-01-30
+    end_of_vulnerability_support: 2016-01-30
+    end_of_hw_support: 2018-01-31
+  - model: WS-C3560V2-24PS-S
+    end_of_sale: 2016-06-14
+    end_of_vulnerability_support: 2017-06-14
+    end_of_hw_support: 2021-06-30
+  - model: WS-C3560X-24T-S
+    end_of_sale: 2016-10-30
+    end_of_vulnerability_support: 2019-10-30
+    end_of_hw_support: 2021-10-31
+
+new:
+  - model: C9200L-24P-4G
+  - model: C9200L-24P-4G-E
+  - model: C9200L-24P-4X
+  - model: C9200L-48P-4X
+  - model: C1000-24P-4G-L

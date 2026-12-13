@@ -428,7 +428,7 @@ faz_link_util_percent{stat="avg"}
 
 Import it and map the Prometheus input to the datasource that scrapes `:9877`. Set the time picker to the report month. The **Month** variable (`label_values(pyops_state_month, month)`) selects the SQLite month for event counts, link downtime, and vendor downtime. Hub health, FortiView, CPU, memory, and link utilisation follow the time picker: they are FAZ window gauges, and `max_over_time(...[$__range])` is the highest sample Prometheus still has.
 
-The exporter keeps those month totals in `/data/pyops_state.db` (volume `exporter-state`). `PYOPS_STATE_MONTHS` (default 3) is the current month plus the previous months. A restart does not zero them. FortiAnalyzer only has about 7 days of logs, so the exporter must stay up through the month to accumulate a full month. A gap longer than `PYOPS_OBSERVE_MAX_GAP_SECONDS` (default 1800) is not invented as uptime or downtime.
+The exporter keeps those month totals in `/data/pyops_state.db` (volume `exporter-state`). `PYOPS_STATE_MONTHS` (default 4) is the current month plus the previous months. A restart does not zero them. FortiAnalyzer only has about 7 days of logs, so the exporter must stay up through the month to accumulate a full month. A gap longer than `PYOPS_OBSERVE_MAX_GAP_SECONDS` (default 1800) is not invented as uptime or downtime.
 
 Site downtime from FortiManager `conn_status` counts only inside `config/site_operating_hours.yaml` (default 00:00-24:00 every day, including public holidays, until real shop hours are filled in). Link downtime is not clipped to shop hours. HA secondary device records are not separate sites. One site label is the SAP code (first four characters, two letters and two digits) or else the device name. Site type comes from `config/site_types.yaml`.
 
@@ -579,6 +579,76 @@ pyops_month_site_availability_percent{month="$month"}
 pyops_site_type_availability_percent{month="$month"}
 pyops_site_downtime_bucket_sites{month="$month"}
 pyops_link_sla_breach{month="$month"} == 1
+```
+
+### Section 5 CI asset management
+
+`grafana/dashboards/pyops-section5-ci-assets.json` is Section 5 of the service report. Import it the same way as Section 2 (`${DS_PROMETHEUS}`).
+
+5.1 Overview is Type | Count for FortiGate models (`fmg_units_by_model`, platform_str such as FortiGate-2600F) and FortiExtender models (`fmg_extenders_by_model`, FXT201E, FXTE11F, FXTE21F, and the rest).
+
+5.2 Sites is Device Name | Platform | Serial Number. Platform is the `model` label on `fmg_device_info` (FortiManager `platform_str`). Serial Number is the `serial` label, the dvmdb device `sn` field. The same serial is printed by `fortimanager-sdwan` and `fortimanager-descriptions`.
+
+5.3 Lifecycle Management tracks hardware licensing and lifespan. Switches come from NetBox (`NETBOX_ENABLED=false` until you set it). The collector GETs `/api/dcim/devices/` with `status=active`, paginates, and keeps devices whose role slug is in `NETBOX_SWITCH_ROLES` (default `access-switch,switch`). `NETBOX_SITE` and `NETBOX_TENANT` are optional filters. The part number is the model key, falling back to the device-type model name. Each poll stores the last-seen count for the current month in the same SQLite file (`pyops_switch_count_month`). Four months are kept by default.
+
+`config/switch_lifecycle.yaml` marks a PID as legacy or new and holds the report's end-of-sale, end-of-vulnerability-support, and end-of-hardware-support dates. A model that is not in the file is `other` and shows on the Unclassified models table. Those YAML dates are `cisco_eox_*_timestamp_seconds{pid,source="yaml"}`.
+
+When `CISCO_API_ENABLED=true`, the exporter calls the official Cisco Support APIs instead of the sncheck website (that page needs a browser login and is not scraped):
+
+1. Register an app at https://apiconsole.cisco.com (My Apps & Keys, grant type Client Credentials).
+2. Enable the EoX API and the Serial Number to Information API on that app.
+3. Put the client id and secret in `CISCO_API_CLIENT_ID` and `CISCO_API_CLIENT_SECRET`. The token URL is `https://id.cisco.com/oauth2/default/v1/token` (`grant_type=client_credentials`, no scope). If Cisco changes it, set `CISCO_API_TOKEN_URL` to the URL shown in the console.
+4. The token is cached until it expires. EoX is `GET /supporttools/eox/rest/5/EOXByProductID/1/<pids>` in batches of 20, for every switch part number from NetBox. Coverage is `GET /sn2info/v2/coverage/summary/serial_numbers/<serials>` in batches of 75, using the NetBox serial. HTTP 429 waits for `Retry-After`. Results are cached in the state database and refreshed every `CISCO_API_INTERVAL` seconds (default 86400). An API date replaces the YAML date for that PID. A PID the API does not know keeps the YAML date.
+
+#### Deploy and verify
+
+```bash
+# NETBOX_ENABLED=true NETBOX_URL=https://10.2.96.227 NETBOX_TOKEN=... NETBOX_VERIFY_SSL=false
+# optional: CISCO_API_ENABLED=true and the client id/secret
+docker compose up -d --build exporter
+docker compose exec runner python /scripts/probe_endpoints.py netbox-switches
+docker compose exec runner python /scripts/probe_endpoints.py cisco-eox WS-C2960-24-S
+docker compose exec runner python /scripts/probe_endpoints.py cisco-sn <serial>
+curl -s localhost:9877/metrics | grep -E '^netbox_switches_by_model|^pyops_switch_count_month|^cisco_eox_end_of_sale|^cisco_sn_covered' | head
+```
+
+#### PromQL
+
+5.1 Overview. Type | Count.
+
+```promql
+sum by (model) (fmg_units_by_model{adom=~"$adom"})
+sum by (model) (fmg_extenders_by_model{adom=~"$adom"})
+```
+
+5.2 Sites. Device Name | Platform | Serial Number.
+
+```promql
+fmg_device_info{adom=~"$adom"}
+```
+
+5.3 Legacy and New Switch tables. `class` is `legacy`, `new`, or `other`. Month columns are the `month` label. End of sale, end of vulnerability support, and end of hardware support prefer `source="api"` and fall back to `source="yaml"`.
+
+```promql
+pyops_switch_count_month{class="legacy"}
+pyops_switch_count_month{class="new"}
+pyops_switch_count_month{class="other"}
+max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source="api"})
+  or max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source="yaml"})
+max by (pid) (cisco_eox_end_of_vulnerability_support_timestamp_seconds{source="api"})
+  or max by (pid) (cisco_eox_end_of_vulnerability_support_timestamp_seconds{source="yaml"})
+max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source="api"})
+  or max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source="yaml"})
+cisco_eox_migration_pid
+```
+
+5.3 Support coverage. Device | Serial | PID | Covered | Contract end | Warranty end, and uncovered devices per model.
+
+```promql
+cisco_sn_covered
+cisco_sn_contract_end_timestamp_seconds
+cisco_sn_warranty_end_timestamp_seconds
+cisco_sn_uncovered_devices
 ```
 
 ## 5. Troubleshooting
