@@ -27,7 +27,9 @@ class FortiRpc:
     def _post(self, method: str, url: str, **extra: Any) -> dict:
         param = {"url": url}
         param.update(extra)
-        payload = {"id": next(self._ids), "method": method, "params": [param]}
+        # FAZ 7.2.8 rejects apiver 3 without this envelope ("Invalid Request", code -32600).
+        # FortiManager accepts the same field.
+        payload = {"id": next(self._ids), "jsonrpc": "2.0", "method": method, "params": [param]}
         if self.session:
             payload["session"] = self.session
         body = self.c.post_json("/jsonrpc", json=payload)
@@ -43,6 +45,12 @@ class FortiRpc:
         one-element list. FortiAnalyzer 7.2 logsearch and FortiView `add`
         return `result` as an object (`{"tid": ...}`). Both are accepted.
         """
+        err = body.get("error")
+        if isinstance(err, dict) and ("code" in err or "message" in err):
+            # Top-level JSON-RPC error. apiver 3 sends this with no result at all.
+            code = err.get("code", "")
+            message = err.get("message", "")
+            raise ApiError(f"JSON-RPC {url} error {code}: {message}".rstrip())
         raw = body.get("result")
         if isinstance(raw, list):
             res = raw[0] if raw and isinstance(raw[0], dict) else {}

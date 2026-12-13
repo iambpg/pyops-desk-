@@ -61,7 +61,9 @@ def count_of(result: dict) -> Optional[int]:
     if isinstance(data, dict):
         objects.append(data)
     for obj in objects:
-        for key in ("total-lines", "total_lines", "matched-logs", "total-logs", "total", "count"):
+        # 7.2.8 logsearch get puts total-count on the result next to data. return-lines
+        # is the page size, not the total, so it is not used as the count.
+        for key in ("total-count", "total-lines", "total_lines", "matched-logs", "total-logs", "total", "count"):
             if key in obj:
                 num = to_float(obj.get(key))
                 if num is not None and num >= 0:

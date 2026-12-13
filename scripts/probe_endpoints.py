@@ -322,7 +322,8 @@ def _faz_open():
     token = (env("FAZ_API_TOKEN") or "").strip()
 
     def call(method, path, sid=None, **extra):
-        req = {"id": 1, "method": method, "params": [dict({"url": path}, **extra)]}
+        # FAZ 7.2.8 returns error -32600 unless jsonrpc 2.0 is set, including on delete.
+        req = {"id": 1, "jsonrpc": "2.0", "method": method, "params": [dict({"url": path}, **extra)]}
         headers = {}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -335,7 +336,15 @@ def _faz_open():
             body = resp.json()
         except ValueError:
             return {}, None
-        raw = body.get("result") if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            return {}, None
+        err = body.get("error")
+        if isinstance(err, dict) and ("code" in err or "message" in err):
+            code = err.get("code")
+            message = str(err.get("message") or "")
+            print(f"jsonrpc error code={code} message={message}")
+            return {"status": {"code": code, "message": message}, "error": err}, code
+        raw = body.get("result")
         if isinstance(raw, list):
             res = raw[0] if raw and isinstance(raw[0], dict) else {}
         elif isinstance(raw, dict):
@@ -343,7 +352,11 @@ def _faz_open():
         else:
             res = {}
         status = res.get("status") if isinstance(res, dict) else None
-        code = status.get("code") if isinstance(status, dict) else None
+        if isinstance(status, dict) and "code" in status:
+            code = status.get("code")
+        else:
+            # apiver 3 success often has percentage/tid/data and no status block.
+            code = None
         return res, code
 
     sid = None
@@ -423,6 +436,11 @@ def _faz_poll(call, result_of, sid, url, timeout=90):
         polls += 1
         resp = call("get", url, sid, apiver=3, limit=1, offset=0)
         last, code = result_of(resp)
+        if code not in (0, None):
+            status = last.get("status") if isinstance(last, dict) else None
+            message = status.get("message") if isinstance(status, dict) else ""
+            print(f"poll failed code={code} message={message}")
+            return last
         pct = last.get("percentage")
         if pct is None and isinstance(last.get("data"), dict):
             pct = last["data"].get("percentage")
@@ -498,10 +516,10 @@ def probe_faz_logsearch(adom, filter_s):
         )
         result, code = result_of(resp)
         print(f"add logsearch -> HTTP {resp.status_code} jsonrpc code={code}")
-        if code not in (0, None) and code != 0:
+        if code not in (0, None):
             status = result.get("status") if isinstance(result, dict) else None
             message = status.get("message") if isinstance(status, dict) else ""
-            print(f"add failed message={message}")
+            print(f"add failed code={code} message={message}")
             return
         tid = _faz_tid(result)
         if not tid:
@@ -524,7 +542,7 @@ def probe_faz_logsearch(adom, filter_s):
     finally:
         if tid:
             gone = call("delete", f"{url}/{tid}", sid, apiver=3)
-            print(f"delete task -> HTTP {gone.status_code}")
+            _print_task_delete(gone, result_of)
         close()
 
 
@@ -552,10 +570,10 @@ def probe_faz_fortiview(adom, view):
         )
         result, code = result_of(resp)
         print(f"add fortiview -> HTTP {resp.status_code} jsonrpc code={code}")
-        if code not in (0, None) and code != 0:
+        if code not in (0, None):
             status = result.get("status") if isinstance(result, dict) else None
             message = status.get("message") if isinstance(status, dict) else ""
-            print(f"add failed message={message}")
+            print(f"add failed code={code} message={message}")
             return
         tid = _faz_tid(result)
         if not tid:
@@ -578,8 +596,17 @@ def probe_faz_fortiview(adom, view):
     finally:
         if tid:
             gone = call("delete", f"{url}/{tid}", sid, apiver=3)
-            print(f"delete task -> HTTP {gone.status_code}")
+            _print_task_delete(gone, result_of)
         close()
+
+
+def _print_task_delete(resp, result_of):
+    result, code = result_of(resp)
+    print(f"delete task -> HTTP {resp.status_code} jsonrpc code={code}")
+    if code not in (0, None):
+        status = result.get("status") if isinstance(result, dict) else None
+        message = status.get("message") if isinstance(status, dict) else ""
+        print(f"delete failed code={code} message={message}")
 
 
 what = sys.argv[1] if len(sys.argv) > 1 else ""
