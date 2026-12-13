@@ -1,0 +1,16 @@
+# PyOps Desk schedules. Edit, then press "Reload schedules.yaml" in the UI (or docker compose restart runner).
+# cron = standard 5-field crontab, evaluated in the runner TZ (Africa/Johannesburg by default).
+# Scripts listed in no job still appear in the UI for manual "Run now".
+jobs:
+  - id: example-heartbeat
+    script: example_heartbeat.py
+    cron: "*/5 * * * *"
+    timeout: 60
+    description: Writes a heartbeat metric to the textfile dir (proves scheduler -> /metrics works).
+
+  # - id: fmg-device-count
+  #   script: example_fmg_device_count.py
+  #   cron: "*/15 * * * *"
+  #   timeout: 120
+  #   args: ["--adom", "root"]
+  #   description: Read-only FortiManager device count example.

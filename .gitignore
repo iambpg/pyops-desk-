@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.tar.gz
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+certs/*
+!certs/.gitkeep
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/

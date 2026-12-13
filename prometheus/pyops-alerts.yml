@@ -1,0 +1,38 @@
+groups:
+  - name: pyops
+    rules:
+      - alert: PyOpsCollectorDown
+        expr: pyops_collector_up == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "PyOps collector {{ $labels.source }} failing"
+          description: "Check: docker compose logs exporter | grep {{ $labels.source }}"
+
+      - alert: PyOpsCollectorStale
+        expr: time() - pyops_collector_last_success_timestamp_seconds > 3 * pyops_collector_interval_seconds
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "No successful {{ $labels.source }} collection for 3 intervals"
+
+      - alert: InfobloxDhcpRangeNearlyFull
+        expr: infoblox_dhcp_range_utilization_ratio > 0.9
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "DHCP range {{ $labels.network }} {{ $labels.range }} above 90%"
+
+      - alert: FortiManagerDeviceDown
+        expr: fmg_device_connected == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "FortiManager device {{ $labels.device }} ({{ $labels.adom }}) not connected"
+
+      - alert: CiscoCoverageExpiringSoon
+        expr: cisco_support_days_to_coverage_expiry < 60 and cisco_support_days_to_coverage_expiry > -3650
+        for: 1h
+        labels: { severity: info }
+        annotations:
+          summary: "Cisco coverage for {{ $labels.serial }} ({{ $labels.hostname }}) ends in under 60 days"

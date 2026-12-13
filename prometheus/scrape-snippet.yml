@@ -1,0 +1,20 @@
+# Paste under scrape_configs: in your EXISTING prometheus.yml, then reload Prometheus
+# (docker: docker kill -s HUP <prometheus-container>  |  or: curl -X POST http://PROM:9090/-/reload if --web.enable-lifecycle).
+# Use the host's IP and the published ports (not container names) - hostnames have failed DNS inside Docker before.
+# Replace 10.x.x.x with the IP of the host running this bundle (nttautomation-server / ntt-retool-01).
+
+  - job_name: pyops-exporter
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ["10.x.x.x:9877"]
+        labels: { instance: "pyops-exporter", host: "nttautomation-server" }
+
+  - job_name: pyops-runner
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["10.x.x.x:8088"]
+        labels: { instance: "pyops-runner", host: "nttautomation-server" }
+
+# Optional alert rules: copy prometheus/pyops-alerts.yml next to your prometheus.yml and add
+#   rule_files: ["pyops-alerts.yml"]

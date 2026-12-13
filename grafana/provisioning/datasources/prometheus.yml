@@ -1,0 +1,11 @@
+apiVersion: 1
+datasources:
+  - name: Prometheus (PyOps)
+    uid: pyops-prom
+    type: prometheus
+    access: proxy
+    # Expanded from the GRAFANA_PROMETHEUS_URL variable in .env (default: the bundled Prometheus).
+    # Point it at your existing Prometheus if you skip the bundled one, e.g. http://10.x.x.x:9090
+    url: ${PROMETHEUS_URL}
+    isDefault: true
+    editable: false
