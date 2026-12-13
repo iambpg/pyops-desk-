@@ -1,3 +1,4 @@
+from .availability import AvailabilityCollector
 from .cisco_support import CiscoSupportCollector
 from .dnac import DnacCollector
 from .fortianalyzer import FortiAnalyzerCollector
@@ -12,4 +13,5 @@ ALL = [
     FortiManagerCollector,
     FortiAnalyzerCollector,
     CiscoSupportCollector,
+    AvailabilityCollector,
 ]

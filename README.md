@@ -129,7 +129,7 @@ curl -X POST http://127.0.0.1:9090/-/reload
 
 Otherwise restart the Prometheus process or container. Optional rules you can copy into that existing setup (nothing here loads them): `docs/example-alerts.yml`.
 
-Grafana: import `grafana/dashboards/pyops-overview.json` (Dashboards > New > Import). Panels expect a Prometheus datasource uid `pyops-prom`; pick your datasource in the import dialog if the uid differs.
+Grafana: import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-section2-service-availability.json` (Dashboards > New > Import). The Section 2 dashboard asks for a Prometheus datasource (`${DS_PROMETHEUS}`). The overview dashboard expects datasource uid `pyops-prom`; pick yours in the import dialog if the uid differs.
 
 ## 2. Add a script to the scheduler
 
@@ -164,7 +164,7 @@ Keep scripts read-only against devices. Use the example scripts as a template; r
 # update: extract a newer tarball over the folder (your .env, scripts/schedules.yaml, config/serials.txt are not in the tarball's .env)
 tar xzf /tmp/pyops-desk.tar.gz -C /opt/arg --exclude='pyops-desk/.env' && cd /opt/arg/pyops-desk && docker compose up -d --build
 # (re-check scripts/schedules.yaml and config/serials.txt were not overwritten if you customised them - back them up first)
-docker compose down            # stop (keeps volumes);  docker compose down -v  also deletes run history and textfile metrics
+docker compose down            # stop (keeps volumes, including the month store);  docker compose down -v  also deletes run history, textfile metrics, and pyops_state.db
 ```
 
 ## 4. API details to verify (assumptions made without access to your systems)
@@ -422,6 +422,165 @@ faz_link_util_percent{stat="avg"}
 
 `sap_code` is the first four characters of the device name, uppercased, when they are two letters and two digits (same rule as FortiManager).
 
+### Section 2 service availability
+
+`grafana/dashboards/pyops-section2-service-availability.json` is Section 2 of the November 2024 Pick n Pay service report, limited to what FortiManager and FortiAnalyzer can supply. Wireless, switch availability, and switch SOE are not on this dashboard.
+
+Import it and map the Prometheus input to the datasource that scrapes `:9877`. Set the time picker to the report month. The **Month** variable (`label_values(pyops_state_month, month)`) selects the SQLite month for event counts, link downtime, and vendor downtime. Hub health, FortiView, CPU, memory, and link utilisation follow the time picker: they are FAZ window gauges, and `max_over_time(...[$__range])` is the highest sample Prometheus still has.
+
+The exporter keeps those month totals in `/data/pyops_state.db` (volume `exporter-state`). `PYOPS_STATE_MONTHS` (default 3) is the current month plus the previous months. A restart does not zero them. FortiAnalyzer only has about 7 days of logs, so the exporter must stay up through the month to accumulate a full month. A gap longer than `PYOPS_OBSERVE_MAX_GAP_SECONDS` (default 1800) is not invented as uptime or downtime.
+
+Site downtime from FortiManager `conn_status` counts only inside `config/site_operating_hours.yaml` (default 00:00-24:00 every day, including public holidays, until real shop hours are filled in). Link downtime is not clipped to shop hours. HA secondary device records are not separate sites. One site label is the SAP code (first four characters, two letters and two digits) or else the device name. Site type comes from `config/site_types.yaml`.
+
+Link down/up and SLA degradation are paired from FortiAnalyzer SD-WAN logs. The matchers `sdwan_down`, `sdwan_up`, `sla_fail`, and `sla_pass` in `config/faz_events.yaml` are guesses until a real log sample is pasted back from the probe. SLA misses are degradation, not downtime. `FMG_SDWAN_HEALTH_ENABLED=false` skips the optional read-only FortiGate health-check proxy.
+
+The vendor label is the FortiGate interface **description**, not the alias. `vendor_rules` in `config/sdwan_patterns.yaml` map that text onto the report names (Fortigate LTE, DFA Fiber, Vodacom MW, and the rest). An unmatched description is kept as written. An empty description is `unknown`. A FortiExtender LTE interface with no description is `Fortigate LTE`. The same label is used on `fmg_device_sdwan_link`, `pyops_link_*`, and `pyops_vendor_*`. QTY links is the current month's SD-WAN member inventory. A FortiExtender is counted as Fortigate LTE only when that device does not already have an LTE member classified as Fortigate LTE.
+
+```bash
+docker compose exec runner python /scripts/probe_endpoints.py fortimanager-descriptions pnp
+```
+
+That prints each device name and serial, then the distinct descriptions in the ADOM with counts and the vendor name the exporter will use. Shop hours stay 00:00-24:00 until you edit `config/site_operating_hours.yaml`.
+
+`LINK_SLA_AVAILABILITY_PERCENT` (default 99.5) is a placeholder. A link is `pyops_link_sla_breach` 1 when its availability is strictly below that, unless `config/link_sla.yaml` sets a per-line value. Pattern sizes for section 2.4.1 come from `config/sdwan_pattern_names.yaml`. Small - ntt vsat and Small - vsat are the same link set in the report (`bb1,bb2,VSAT`); the first entry wins. Anything else is labelled with the raw link set.
+
+Edit a yaml file under `config/` and `docker compose restart exporter`.
+
+#### Deploy and verify
+
+```bash
+cd /opt/arg/pyops-desk
+# FMG_ENABLED=true and FAZ_ENABLED=true, passwords set, $$ for any $
+docker compose up -d --build
+docker compose ps
+docker compose exec exporter python -c "import os,sqlite3; p='/data/pyops_state.db'; print('db', os.path.exists(p), 'bytes', os.path.getsize(p) if os.path.exists(p) else 0)"
+curl -s localhost:9877/metrics | grep -E '^pyops_state_month|^pyops_collector_up'
+curl -s localhost:9877/metrics | grep -E '^pyops_(site_availability_events|link_downtime_minutes|vendor_links|vendor_downtime_hours_total)' | head
+docker compose exec runner python /scripts/probe_endpoints.py fortianalyzer-logsearch pnp 'subtype=="sdwan"'
+```
+
+The first scrape creates the database and the current `pyops_state_month` series. Link and site rows appear after the next FortiManager poll (second poll for operating minutes) and the first FortiAnalyzer event poll (`FAZ_EVENT_INTERVAL`, default 15 minutes). If `/data` is not writable (`attempt to write a readonly database`), the volume was created as root:
+
+```bash
+docker compose run --rm --user root --entrypoint sh exporter -c 'chown exporter:exporter /data'
+docker compose up -d exporter
+```
+
+`docker compose down` keeps the month store. `docker compose down -v` deletes it.
+
+#### PromQL
+
+`$month` is `YYYY-MM`. `$adom` is the dashboard ADOM regex (default names containing `pnp`).
+
+2.1.1 Site Availability - Problem sites. Top 10 by event count. Columns: Device name, SAP Code, Power Events, Reboot Count, Event count.
+
+```promql
+topk(10, pyops_site_availability_events{month="$month",adom=~"$adom"})
+pyops_site_power_events{month="$month",adom=~"$adom"}
+pyops_site_reboots{month="$month",adom=~"$adom"}
+```
+
+2.1.2 Broadband link availability. Sort by downtime descending, top 10. Columns: Device name, Vendor, Power Events, Event count, Downtime (min).
+
+```promql
+topk(10, pyops_link_downtime_minutes{month="$month",adom=~"$adom",kind="broadband"})
+pyops_link_power_events{month="$month",adom=~"$adom",kind="broadband"}
+pyops_link_down_events{month="$month",adom=~"$adom",kind="broadband"}
+```
+
+2.1.3 LTE link Availability. Same basis. Columns: Device name, Event count, Downtime (min).
+
+```promql
+topk(10, pyops_link_downtime_minutes{month="$month",adom=~"$adom",kind="lte"})
+pyops_link_down_events{month="$month",adom=~"$adom",kind="lte"}
+```
+
+2.1.4 SDWAN Hub Performance. Highest sample in the time range. SLA is per member.
+
+```promql
+max by (device, sap_code) (max_over_time(faz_hub_cpu_percent{adom=~"$adom",stat="max"}[$__range]))
+max by (device, sap_code) (max_over_time(faz_hub_cpu_percent{adom=~"$adom",stat="avg"}[$__range]))
+max by (device, sap_code) (max_over_time(faz_hub_memory_percent{adom=~"$adom",stat="max"}[$__range]))
+max by (device, sap_code) (max_over_time(faz_hub_memory_percent{adom=~"$adom",stat="avg"}[$__range]))
+max by (device, sap_code) (max_over_time(faz_hub_sessions{adom=~"$adom",stat="max"}[$__range]))
+max by (device, member, link) (max_over_time(faz_hub_sla_latency_ms{adom=~"$adom",stat="avg"}[$__range]))
+max by (device, member, link) (max_over_time(faz_hub_sla_jitter_ms{adom=~"$adom",stat="avg"}[$__range]))
+max by (device, member, link) (max_over_time(faz_hub_sla_packetloss_percent{adom=~"$adom",stat="avg"}[$__range]))
+```
+
+2.2 Capacity Management. FortiView keeps about 7 days (`*Working space on FortiAnalyser only allows for 7 days`). Do not treat a sum across ADOMs as all traffic; each series is already a top.
+
+```promql
+sum by (app) (max_over_time(faz_fv_app_bytes{adom=~"$adom"}[$__range]))
+topk(10, sum by (source) (max_over_time(faz_fv_source_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (app) (max_over_time(faz_fv_fileshare_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (user) (max_over_time(faz_fv_fileshare_user_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (user) (max_over_time(faz_fv_p2p_user_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (user) (max_over_time(faz_fv_p2p_user_sessions{adom=~"$adom"}[$__range])))
+topk(10, sum by (app) (max_over_time(faz_fv_video_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (user) (max_over_time(faz_fv_video_user_bytes{adom=~"$adom"}[$__range])))
+topk(10, sum by (user) (max_over_time(faz_fv_video_user_sessions{adom=~"$adom"}[$__range])))
+```
+
+2.3.1 CPU and 2.3.2 Memory. Top 10 max, with the matching average. The note on the dashboard is: all devices are performing well within thresholds, below the top 10. A device is only in the history for scrapes where it was inside that poll's top 10.
+
+```promql
+topk(10, max by (device, sap_code) (max_over_time(faz_device_cpu_percent{adom=~"$adom",stat="max"}[$__range])))
+max by (device, sap_code) (max_over_time(faz_device_cpu_percent{adom=~"$adom",stat="avg"}[$__range]))
+topk(10, max by (device, sap_code) (max_over_time(faz_device_memory_percent{adom=~"$adom",stat="max"}[$__range])))
+max by (device, sap_code) (max_over_time(faz_device_memory_percent{adom=~"$adom",stat="avg"}[$__range]))
+```
+
+2.4 Link Utilization "In" and "Out". Columns: Resource, Max %, Average %. Resource is the device name and member.
+
+```promql
+topk(10, max by (resource) (label_join(max_over_time(faz_link_util_percent{adom=~"$adom",direction="in",stat="max"}[$__range]), "resource", " ", "device", "member")))
+max by (resource) (label_join(max_over_time(faz_link_util_percent{adom=~"$adom",direction="in",stat="avg"}[$__range]), "resource", " ", "device", "member"))
+topk(10, max by (resource) (label_join(max_over_time(faz_link_util_percent{adom=~"$adom",direction="out",stat="max"}[$__range]), "resource", " ", "device", "member")))
+max by (resource) (label_join(max_over_time(faz_link_util_percent{adom=~"$adom",direction="out",stat="avg"}[$__range]), "resource", " ", "device", "member"))
+```
+
+2.4.x SDWAN Device Sync Status. Columns: ADOM, Devices, Devices Configuration Synchronised.
+
+```promql
+sum by (adom) (fmg_adom_devices{adom=~"$adom"})
+sum by (adom) (fmg_adom_devices_insync{adom=~"$adom"})
+```
+
+2.4.1 SDWAN Template Layout. Columns: SDWAN Pattern Size, Model, bb1, bb2, LTE, BB-VSAT, VSAT, MPLS, and the device count. `fmg_sdwan_layout_devices` carries the pattern-size name.
+
+```promql
+sum by (pattern, model, links) (fmg_sdwan_layout_devices{adom=~"$adom"})
+max by (model, links, link) (fmg_sdwan_link_combo_link{adom=~"$adom"})
+```
+
+2.8 Vendor Availability. Columns: Vendor, QTY Links Deployed, Event count by Vendor, Vendor Average DT (Hrs), Vendor Max DT (Hrs), Vendor Total DT (Hrs). Average is total hours divided by links deployed.
+
+```promql
+pyops_vendor_links{month="$month"}
+pyops_vendor_events{month="$month"}
+pyops_vendor_downtime_hours_avg{month="$month"}
+pyops_vendor_downtime_hours_max{month="$month"}
+pyops_vendor_downtime_hours_total{month="$month"}
+```
+
+Sites. Device Name and Platform, plus the model count for FortiGates and FortiExtenders.
+
+```promql
+fmg_device_info{adom=~"$adom"}
+sum by (model) (fmg_units_by_model{adom=~"$adom"})
+sum by (model) (fmg_extenders_by_model{adom=~"$adom"})
+```
+
+Underlying month metrics that are not drawn as their own panels: `pyops_site_operating_minutes`, `pyops_site_downtime_minutes`, `pyops_site_down_events`, `pyops_site_availability_percent` (3 decimals, `100 * (operating - downtime) / operating` for sites with operating time), rollups `pyops_month_site_availability_percent`, `pyops_site_type_*`, `pyops_site_downtime_bucket_sites` (`zero`, `0_30`, `30_240`, `gt_240`), `pyops_link_monitored_minutes`, `pyops_link_degradation_minutes`, `pyops_link_availability_percent`, `pyops_link_experience_percent` (`(monitored - downtime - degradation) / monitored`, clamped at 0), `pyops_link_sla_breach`, `pyops_month_link_availability_percent`, `pyops_month_links_sla_breach`.
+
+```promql
+pyops_month_site_availability_percent{month="$month"}
+pyops_site_type_availability_percent{month="$month"}
+pyops_site_downtime_bucket_sites{month="$month"}
+pyops_link_sla_breach{month="$month"} == 1
+```
+
 ## 5. Troubleshooting
 
 | Symptom | Likely cause / fix |
@@ -442,12 +601,12 @@ faz_link_util_percent{stat="avg"}
 | Script cannot import `pyops_helpers` | Run it from the UI/`docker compose exec runner python /scripts/x.py` (PYTHONPATH=/scripts is set in compose). |
 | Bind: port already allocated | Another service uses the port: change `EXPORTER_PORT` or `RUNNER_PORT` in .env, then `docker compose up -d`. `EXPORTER_BIND` / `RUNNER_BIND` choose the host interface (`0.0.0.0` or `127.0.0.1`). |
 | Prometheus target DOWN | From the machine that scrapes, `curl` the same URL as the target (`127.0.0.1`, `pyops-exporter`, or `<host-ip>`). See [Connect your existing Prometheus](#connect-your-existing-prometheus). |
-| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-faz-report.json`. Select your Prometheus datasource (uid `pyops-prom`, or whichever you pick at import). Check Explore for `pyops_collector_up`. FAZ disk/log panels need `faz_stats_available 1`. FAZ event tables stay empty until the first event poll (`FAZ_EVENT_INTERVAL`, default 15 minutes). FortiView tables stay empty until the first view finishes (`FAZ_FORTIVIEW_TIMEOUT` can be 30 minutes; the pass repeats every 6 hours). |
+| Grafana panels empty | Import `grafana/dashboards/pyops-overview.json`, `grafana/dashboards/pyops-faz-report.json`, and `grafana/dashboards/pyops-section2-service-availability.json`. The Section 2 import asks for a Prometheus datasource. Overview and the FAZ report expect uid `pyops-prom`. Check Explore for `pyops_collector_up`. Section 2 event and vendor tables stay empty until the second FortiManager poll and the first FAZ event poll; pick `$month` after `pyops_state_month` exists. FAZ disk/log panels need `faz_stats_available 1`. FortiView tables stay empty until the first view finishes (`FAZ_FORTIVIEW_TIMEOUT` can be 30 minutes; the pass repeats every 6 hours). |
 | "permission denied" on docker | Add yourself to the docker group (`sudo usermod -aG docker $USER`, re-login) or prefix with `sudo`. |
 
 ## 6. Developer notes
 
-* Offline tests (no network, no devices): `cd exporter && python -m pytest tests -q` or `python -m unittest discover -s tests -v`
+* Offline tests (no network, no devices): `cd exporter && python -m pytest tests -q` or `python -m unittest discover -s tests -v` (`test_monthstate.py` covers hour clipping, link pairing, SLA math, and SQLite restart)
 * One-shot print of metrics: `docker compose run --rm exporter python -m pyops_exporter --once`
 * Add a source: new module in `exporter/pyops_exporter/collectors/`, subclass `Collector`, add to `collectors/__init__.py`, add `<PREFIX>_*` vars to `.env.example`.
 * All code changes go through pull requests (no auto-merge).

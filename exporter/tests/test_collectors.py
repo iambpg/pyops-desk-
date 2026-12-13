@@ -416,8 +416,8 @@ class FortiManagerModels(unittest.TestCase):
                 ])
             if u == "/pm/config/device/edge-40/global/system/interface":
                 return _rpc_ok(u, [
-                    {"name": "wan1", "alias": "Liquid Fiber", "description": ""},
-                    {"name": "lte1", "alias": "", "description": "Vodacom MW"},
+                    {"name": "wan1", "alias": "do-not-use-alias", "description": "Liquid Fiber"},
+                    {"name": "lte1", "alias": "also-ignore", "description": "Vodacom MW"},
                 ])
             if u == "/pm/config/device/ha-60/vdom/root/system/sdwan/members":
                 return _rpc_ok(u, [
@@ -553,7 +553,7 @@ class FortiManagerModels(unittest.TestCase):
         self.assertEqual(
             sample(
                 text, "fmg_device_sdwan_link", adom="pnp-eu", device="eu-30", sap_code="",
-                link="VSAT", interface="vsat1", vendor="Paratus VSAT",
+                link="VSAT", interface="vsat1", vendor="unknown",
             ),
             1.0,
         )

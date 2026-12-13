@@ -1,0 +1,46 @@
+# Optional display names for the Section 2.4.1 template layout.
+# First exact match of model regex + link set wins.
+# If this file does not match, sdwan_patterns.yaml pattern names are used.
+# A combination that matches neither is labelled with the raw link set (bb1,LTE).
+#
+# Small - ntt vsat and Small - vsat are the same link set in the November 2024
+# report (bb1+bb2+VSAT). The first entry below is the one that is applied.
+# Edit and restart the exporter.
+
+patterns:
+  - name: Extra Small
+    model: "40F"
+    links: [bb1, LTE]
+  - name: Extra Small - vsat
+    model: "40F"
+    links: [bb1, LTE, VSAT]
+  - name: Extra Small - ntt vsat
+    model: "40F"
+    links: [bb1, LTE, BB-VSAT]
+  - name: Small
+    model: "40F"
+    links: [bb1, bb2]
+  - name: Small - vsat
+    model: "40F"
+    links: [bb1, bb2, VSAT]
+  - name: Small - ntt vsat
+    model: "40F"
+    links: [bb1, bb2, VSAT]
+  - name: Medium
+    model: "40F"
+    links: [bb1, bb2, LTE]
+  - name: Medium - vsat
+    model: "40F"
+    links: [bb1, bb2, LTE, VSAT]
+  - name: Medium - ntt vsat
+    model: "40F"
+    links: [bb1, bb2, LTE, BB-VSAT]
+  - name: Large
+    model: "60F"
+    links: [bb1, bb2, MPLS]
+  - name: Large - vsat
+    model: "60F"
+    links: [bb1, bb2, VSAT, MPLS]
+  - name: Large - ntt vsat
+    model: "60F"
+    links: [bb1, bb2, BB-VSAT, MPLS]

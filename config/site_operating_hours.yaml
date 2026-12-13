@@ -1,0 +1,23 @@
+# Operating hours for site downtime. Link downtime is not clipped to these hours.
+# Times are local PYOPS_TIMEZONE (default Africa/Johannesburg).
+# 00:00-24:00 is the whole day. 00:00-00:00 is closed.
+# A close earlier than the open wraps midnight (20:00-02:00).
+#
+# Defaults are 24 hours until real shop hours are filled in.
+# Per-type hours replace only the days you set; other days use `default`.
+# `overrides` keys are SAP codes (first four characters, upper case).
+# `holidays` are YYYY-MM-DD dates that use the holiday open/close.
+#
+# Edit this file and restart: docker compose restart exporter
+
+default:
+  weekday: ["00:00", "24:00"]
+  saturday: ["00:00", "24:00"]
+  sunday: ["00:00", "24:00"]
+  holiday: ["00:00", "24:00"]
+
+types: {}
+
+overrides: {}
+
+holidays: []
