@@ -15,6 +15,10 @@ log = logging.getLogger(__name__)
 class ApiError(Exception):
     """Raised for HTTP errors / unexpected API responses. Never contains credentials."""
 
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def _truncate(text: str, n: int = 300) -> str:
     text = (text or "").replace("\n", " ").strip()
@@ -68,7 +72,10 @@ class Client:
         except requests.exceptions.RequestException as e:
             raise ApiError(f"request to {self.base_url} failed: {_truncate(str(e))}")
         if resp.status_code >= 400:
-            raise ApiError(f"HTTP {resp.status_code} from {method} {path}: {_truncate(resp.text)}")
+            raise ApiError(
+                f"HTTP {resp.status_code} from {method} {path}: {_truncate(resp.text)}",
+                status_code=resp.status_code,
+            )
         return resp
 
     def get_json(self, path: str, **kw: Any) -> Any:

@@ -1,10 +1,23 @@
-# Switch lifecycle for Section 5.3. Keys match the NetBox part number, then the
-# model name (case-insensitive). class is legacy or new. Anything else is
-# shown as Unclassified.
+# Switch lifecycle for Section 5.3.
+#
+# Classification order:
+# 1. Exact model, case-insensitive. A trailing -K9 is optional, so NetBox
+#    SG300-28PP matches SG300-28PP-K9. These entries also hold the report dates.
+# 2. When CISCO_API_ENABLED is true and EoX has announced an end-of-sale date
+#    for the PID, the class is legacy. This wins over a family rule.
+# 3. Family patterns below. First match wins. Anything else is Unclassified.
 #
 # Dates are the report values and are the fallback when CISCO_API_ENABLED is
 # false or the EoX API returns nothing for that PID. The API result wins when
 # it has a date. Edit and restart the exporter.
+
+family:
+  new:
+    - "^C9"      # Catalyst 9000: C9200, C9300, C9500, C9606R
+    - "^C1000"
+  legacy:
+    - "^WS-C"
+    - "^SG"
 
 legacy:
   - model: SG300-28PP-K9

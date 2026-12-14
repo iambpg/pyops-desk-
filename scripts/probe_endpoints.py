@@ -10,6 +10,7 @@ template assignment, and interface description (no secrets). The vendor label us
 fortimanager-descriptions [adom] lists distinct interface descriptions in pnp ADOMs, with counts,
 and prints each device name and serial (dvmdb sn).
 netbox-switches prints active switch counts by part number/model and the role slugs found.
+A role that returns HTTP 400 is skipped; the other roles are still collected.
 cisco-eox <pid,...> and cisco-sn <serial,...> call the official Cisco Support APIs (not cway.cisco.com/sncheck).
 
 fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
@@ -812,11 +813,14 @@ def _print_task_delete(resp, result_of):
 
 
 def probe_netbox_switches():
-    """Counts of active switches by part number/model, and the role slugs found. No token."""
+    """Counts of active switches by part number/model, and the role slugs found. No token.
+
+    HTTP 400 skips that role. The default roles match the exporter: access-switch,core-switch.
+    """
     from collections import Counter
     base = env("NETBOX_URL", required=True).rstrip("/")
     token = env("NETBOX_TOKEN", required=True)
-    roles = [p.strip() for p in (env("NETBOX_SWITCH_ROLES", "access-switch,switch") or "").split(",") if p.strip()]
+    roles = [p.strip() for p in (env("NETBOX_SWITCH_ROLES", "access-switch,core-switch") or "").split(",") if p.strip()]
     site = (env("NETBOX_SITE") or "").strip()
     tenant = (env("NETBOX_TENANT") or "").strip()
     raw = (env("NETBOX_VERIFY_SSL", "false") or "false").strip().lower()
@@ -826,7 +830,7 @@ def probe_netbox_switches():
     counts = Counter()
     role_counts = Counter()
     serials = 0
-    for role in roles or ["access-switch"]:
+    for role in roles or ["access-switch", "core-switch"]:
         params = {"status": "active", "limit": 200, "role": role}
         if site:
             params["site"] = site
@@ -836,6 +840,10 @@ def probe_netbox_switches():
         while url:
             resp = s.get(url, headers=headers, params=params if url.endswith("/devices/") or url.endswith("/devices") else None, timeout=60)
             print(f"GET {url.split('?')[0]} role={role} -> HTTP {resp.status_code}")
+            if resp.status_code == 400:
+                detail = (resp.text or "").replace("\n", " ").strip()
+                print(f"warning: role {role} returned HTTP 400, skipping: {detail[:300]}")
+                break
             if resp.status_code >= 400:
                 print(resp.text[:300])
                 return

@@ -1,13 +1,17 @@
 """Switch lifecycle classes and YAML end-of-support dates.
 
-The Cisco EoX API is the preferred source. These dates are the override when
-that API is disabled or returns nothing for a PID.
+The Cisco EoX API is the preferred source for dates. YAML dates are the
+fallback when that API is disabled or returns nothing for a PID.
+
+Class order is exact model, then an announced EoX end-of-sale date, then a
+family pattern. Exact model matching ignores a trailing -K9.
 """
 from __future__ import annotations
 
 import calendar
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -15,6 +19,41 @@ from .config import env_str
 from .util import date_to_epoch
 
 log = logging.getLogger(__name__)
+
+_K9 = "-K9"
+
+
+def pid_forms(value: str) -> list[str]:
+    """Uppercase PID and its optional -K9 twin. Empty input yields nothing."""
+    key = (value or "").strip().upper()
+    if not key:
+        return []
+    if key.endswith(_K9):
+        bare = key[: -len(_K9)]
+        return [key, bare] if bare else [key]
+    return [key, key + _K9]
+
+
+def announced_sale_pids(rows: list[dict], enabled: bool) -> set[str]:
+    """PIDs whose cached EoX row has an end-of-sale date. Empty when the API is off."""
+    if not enabled:
+        return set()
+    found: set[str] = set()
+    for row in rows or []:
+        if not isinstance(row, dict) or not row.get("end_of_sale"):
+            continue
+        found.update(pid_forms(str(row.get("pid") or "")))
+    return found
+
+
+def has_announced_sale(part_number: str, model: str, pids: set[str]) -> bool:
+    if not pids:
+        return False
+    for value in (part_number, model):
+        for form in pid_forms(value):
+            if form in pids:
+                return True
+    return False
 
 
 @dataclass
@@ -29,17 +68,40 @@ class LifecycleEntry:
 @dataclass
 class SwitchLifecycle:
     by_key: dict[str, LifecycleEntry] = field(default_factory=dict)
+    families: list[tuple[str, re.Pattern]] = field(default_factory=list)
 
     def lookup(self, part_number: str, model: str) -> LifecycleEntry | None:
         for key in (part_number, model):
-            hit = self.by_key.get((key or "").strip().upper())
-            if hit:
-                return hit
+            for form in pid_forms(key or ""):
+                hit = self.by_key.get(form)
+                if hit:
+                    return hit
         return None
 
-    def classify(self, part_number: str, model: str) -> str:
+    def match(self, part_number: str, model: str, *, announced_eos: bool = False) -> tuple[str, str]:
+        """Return (class, rule). rule is exact, family, eox, or "" when nothing matched."""
         hit = self.lookup(part_number, model)
-        return hit.klass if hit else "other"
+        if hit:
+            return hit.klass, "exact"
+        if announced_eos:
+            return "legacy", "eox"
+        family = self._family(part_number, model)
+        if family:
+            return family, "family"
+        return "other", ""
+
+    def classify(self, part_number: str, model: str, *, announced_eos: bool = False) -> str:
+        return self.match(part_number, model, announced_eos=announced_eos)[0]
+
+    def _family(self, part_number: str, model: str) -> str:
+        for key in (part_number, model):
+            text = (key or "").strip()
+            if not text:
+                continue
+            for klass, cre in self.families:
+                if cre.search(text):
+                    return klass
+        return ""
 
     def entries(self) -> list[LifecycleEntry]:
         seen = set()
@@ -89,6 +151,19 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
         return spec
     if not isinstance(raw, dict):
         return spec
+    family = raw.get("family") or {}
+    if isinstance(family, dict):
+        for klass, patterns in family.items():
+            if str(klass) not in ("legacy", "new"):
+                log.warning("switch lifecycle family class %s ignored", klass)
+                continue
+            if isinstance(patterns, str):
+                patterns = [patterns]
+            for pat in patterns or []:
+                try:
+                    spec.families.append((str(klass), re.compile(str(pat), re.IGNORECASE)))
+                except re.error as e:
+                    log.warning("switch lifecycle family %s %r is not a regex (%s)", klass, pat, e)
     for klass in ("legacy", "new"):
         for item in raw.get(klass) or []:
             if not isinstance(item, dict) or not item.get("model"):
@@ -101,5 +176,10 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
                 end_of_vuln=_epoch(item.get("end_of_vulnerability_support")),
                 end_of_hw=_epoch(item.get("end_of_hw_support")),
             )
-            spec.by_key[model.upper()] = entry
+            for key in pid_forms(model):
+                prev = spec.by_key.get(key)
+                if prev is not None and prev.model.upper() != model.upper():
+                    log.warning("switch lifecycle %s also matches %s; keeping %s", model, prev.model, prev.model)
+                    continue
+                spec.by_key[key] = entry
     return spec
