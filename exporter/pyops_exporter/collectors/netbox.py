@@ -7,13 +7,29 @@ from collections import Counter
 from typing import Callable, Optional
 
 from ..base import Collector
-from ..config import env_int, env_list, env_str, env_verify, require
+from ..config import env_bool, env_int, env_list, env_str, env_verify, require
 from ..http import ApiError, Client
-from ..lifecycle import load_lifecycle
+from ..lifecycle import announced_sale_pids, has_announced_sale, load_lifecycle
 from ..monthstate import get_store
 from ..util import gauge, label
 
 log = logging.getLogger(__name__)
+
+# Device-role slugs that exist for switches. "switch" is not a NetBox role.
+DEFAULT_SWITCH_ROLES = ("access-switch", "core-switch")
+
+
+def _http_status(exc: BaseException) -> int | None:
+    code = getattr(exc, "status_code", None)
+    if isinstance(code, int):
+        return code
+    text = str(exc)
+    if text.startswith("HTTP ") and len(text) >= 8 and text[5:8].isdigit():
+        try:
+            return int(text[5:8])
+        except ValueError:
+            return None
+    return None
 
 
 def device_from_netbox(row: dict) -> Optional[dict]:
@@ -56,12 +72,13 @@ def device_from_netbox(row: dict) -> Optional[dict]:
 def fetch_switches(get_json: Callable, roles: list[str], site: str, tenant: str) -> tuple[list[dict], list[str]]:
     """Paginate /api/dcim/devices/. get_json(path) -> response object.
 
+    A role that returns HTTP 400 is skipped. Other errors still abort.
     Returns (devices, role slugs that actually appeared).
     """
     devices = []
     seen = set()
     found_roles = []
-    role_list = roles or ["access-switch", "switch"]
+    role_list = roles or list(DEFAULT_SWITCH_ROLES)
     for role in role_list:
         params = ["status=active", "limit=200", f"role={role}"]
         if site:
@@ -70,7 +87,13 @@ def fetch_switches(get_json: Callable, roles: list[str], site: str, tenant: str)
             params.append(f"tenant={tenant}")
         path = "/api/dcim/devices/?" + "&".join(params)
         while path:
-            body = get_json(path)
+            try:
+                body = get_json(path)
+            except ApiError as exc:
+                if _http_status(exc) == 400:
+                    log.warning("netbox role %s returned HTTP 400, skipping: %s", role, exc)
+                    break
+                raise
             if not isinstance(body, dict):
                 break
             for row in body.get("results") or []:
@@ -99,7 +122,7 @@ class NetBoxCollector(Collector):
         token = env_str("NETBOX_TOKEN")
         if not url or not token:
             require("NETBOX", "URL", "TOKEN")
-        roles = env_list("NETBOX_SWITCH_ROLES", "access-switch,switch")
+        roles = env_list("NETBOX_SWITCH_ROLES", ",".join(DEFAULT_SWITCH_ROLES))
         site = env_str("NETBOX_SITE")
         tenant = env_str("NETBOX_TENANT")
         verify = env_verify("NETBOX_VERIFY_SSL", False)
@@ -118,10 +141,15 @@ class NetBoxCollector(Collector):
             devices, found_roles = fetch_switches(get_json, roles, site, tenant)
         except ApiError:
             raise
-        lifecycle = load_lifecycle()
-        for dev in devices:
-            dev["class"] = lifecycle.classify(dev["part_number"], dev["model"])
         store = get_store(self.shared)
+        lifecycle = load_lifecycle()
+        announced = announced_sale_pids(store.eox_rows(), env_bool("CISCO_API_ENABLED"))
+        for dev in devices:
+            dev["class"] = lifecycle.classify(
+                dev["part_number"],
+                dev["model"],
+                announced_eos=has_announced_sale(dev["part_number"], dev["model"], announced),
+            )
         now = time.time()
         store.snapshot_switches(devices, now)
 

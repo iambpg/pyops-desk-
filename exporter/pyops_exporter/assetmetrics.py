@@ -1,23 +1,61 @@
 """Section 5 gauges read from the month store. One place, so the metric names are not repeated."""
 from __future__ import annotations
 
-from .lifecycle import load_lifecycle
+from .config import env_bool
+from .lifecycle import announced_sale_pids, has_announced_sale, load_lifecycle, pid_forms
 from .util import gauge, label
 
 
 def asset_families(store) -> list:
     lifecycle = load_lifecycle()
-    return [_switch_counts(store), *_eox(store, lifecycle), *_coverage(store)]
+    rows = store.switch_months()
+    return [_switch_counts(store, lifecycle, rows), *_eox(store, lifecycle, rows), *_coverage(store)]
 
 
-def _switch_counts(store) -> object:
+def _inventory_spellings(rows) -> dict[str, str]:
+    """Uppercase PID -> the spelling NetBox stored, so dates join the count row."""
+    found: dict[str, str] = {}
+    for _month, model, part, _manu, _klass, _count in rows:
+        for value in (model, part):
+            text = str(value or "").strip()
+            if text:
+                found.setdefault(text.upper(), text)
+    return found
+
+
+def _date_pids(pid: str, spellings: dict[str, str]) -> list[str]:
+    """Publish a date on the inventory spelling, including an optional -K9 twin.
+
+    When neither spelling is in the inventory, keep the original PID.
+    """
+    chosen = []
+    seen = set()
+    for form in pid_forms(pid):
+        shown = spellings.get(form)
+        if shown and shown not in seen:
+            chosen.append(shown)
+            seen.add(shown)
+    if chosen:
+        return chosen
+    text = str(pid or "").strip()
+    return [text] if text else []
+
+
+def _switch_counts(store, lifecycle, rows) -> object:
+    announced = announced_sale_pids(store.eox_rows(), env_bool("CISCO_API_ENABLED"))
     g = gauge(
         "pyops_switch_count_month",
-        "Last-seen switch count for this model in the month (YYYY-MM). class is legacy, new, or other.",
-        ["month", "model", "part_number", "manufacturer", "class"],
+        "Last-seen switch count for this model in the month (YYYY-MM). "
+        "class is legacy, new, or other. rule is exact, family, eox, or none.",
+        ["month", "model", "part_number", "manufacturer", "class", "rule"],
     )
-    for month, model, part, manu, klass, count in store.switch_months():
-        g.add_metric([month, model, part, manu or "unknown", klass], count)
+    for month, model, part, manu, _stored, count in rows:
+        klass, rule = lifecycle.match(
+            part,
+            model,
+            announced_eos=has_announced_sale(part, model, announced),
+        )
+        g.add_metric([month, model, part, manu or "unknown", klass, rule or "none"], count)
     return g
 
 
@@ -47,17 +85,25 @@ def _eox_families():
     return sale, vuln, hw, mig
 
 
-def _eox(store, lifecycle) -> list:
-    """YAML dates and API dates in one family. Grafana prefers source=api."""
+def _eox(store, lifecycle, rows) -> list:
+    """YAML dates and API dates in one family. Grafana prefers source=api.
+
+    A trailing -K9 is optional, so a YAML or API PID is also published under the
+    spelling NetBox stored. That keeps the legacy table on one model row.
+    """
     sale, vuln, hw, mig = _eox_families()
+    spellings = _inventory_spellings(rows)
     for entry in lifecycle.entries():
-        _add_dates(sale, vuln, hw, entry.model, "yaml", {
+        dates = {
             "end_of_sale": entry.end_of_sale, "end_of_vuln": entry.end_of_vuln, "end_of_hw": entry.end_of_hw,
-        })
+        }
+        for pid in _date_pids(entry.model, spellings):
+            _add_dates(sale, vuln, hw, pid, "yaml", dates)
     for row in store.eox_rows():
         if not any(row.get(key) for key in ("end_of_sale", "end_of_vuln", "end_of_hw", "migration_pid")):
             continue
-        _add_dates(sale, vuln, hw, row["pid"], "api", row)
+        for pid in _date_pids(row["pid"], spellings):
+            _add_dates(sale, vuln, hw, pid, "api", row)
         if row.get("migration_pid"):
             mig.add_metric([row["pid"], row["migration_pid"]], 1)
     return [sale, vuln, hw, mig]

@@ -260,7 +260,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "This is the tracking of the hardware licensing and lifespan of network devices. Switch counts are the last NetBox snapshot stored for each month. End of sale, End of Vulnerability support, and End of HW support prefer the Cisco EoX API and fall back to config/switch_lifecycle.yaml."
+        "content": "This is the tracking of the hardware licensing and lifespan of network devices. Switch counts are the last NetBox snapshot stored for each month. A model is classified from an exact config entry, then an announced Cisco end-of-sale date (legacy), then a family rule (^C9, ^C1000, ^WS-C, ^SG). Unclassified is anything else. End of sale, End of Vulnerability support, and End of HW support prefer the Cisco EoX API and fall back to config/switch_lifecycle.yaml."
       }
     },
     {
@@ -343,6 +343,7 @@
               "pid": true,
               "source": true,
               "class": true,
+              "rule": true,
               "part_number": true,
               "manufacturer": true
             },
@@ -456,6 +457,7 @@
               "pid": true,
               "source": true,
               "class": true,
+              "rule": true,
               "part_number": true,
               "manufacturer": true
             },
@@ -516,7 +518,7 @@
       "id": 9,
       "type": "table",
       "title": "5.3 Unclassified models",
-      "description": "Device Model, one column per month, and a Total row. Dates are UTC instants from Cisco or the YAML file.",
+      "description": "Models that matched no exact entry, no family rule (^C9, ^C1000, ^WS-C, ^SG), and no announced end-of-sale date. One column per month, and a Total row.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -552,6 +554,7 @@
               "pid": true,
               "source": true,
               "class": true,
+              "rule": true,
               "part_number": true,
               "manufacturer": true
             },

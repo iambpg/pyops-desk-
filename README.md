@@ -589,16 +589,16 @@ pyops_link_sla_breach{month="$month"} == 1
 
 5.2 Sites is Device Name | Platform | Serial Number. Platform is the `model` label on `fmg_device_info` (FortiManager `platform_str`). Serial Number is the `serial` label, the dvmdb device `sn` field. The same serial is printed by `fortimanager-sdwan` and `fortimanager-descriptions`.
 
-5.3 Lifecycle Management tracks hardware licensing and lifespan. Switches come from NetBox (`NETBOX_ENABLED=false` until you set it). The collector GETs `/api/dcim/devices/` with `status=active`, paginates, and keeps devices whose role slug is in `NETBOX_SWITCH_ROLES` (default `access-switch,switch`). `NETBOX_SITE` and `NETBOX_TENANT` are optional filters. The part number is the model key, falling back to the device-type model name. Each poll stores the last-seen count for the current month in the same SQLite file (`pyops_switch_count_month`). Four months are kept by default.
+5.3 Lifecycle Management tracks hardware licensing and lifespan. Switches come from NetBox (`NETBOX_ENABLED=false` until you set it). The collector GETs `/api/dcim/devices/` with `status=active`, paginates, and keeps devices whose role slug is in `NETBOX_SWITCH_ROLES` (default `access-switch,core-switch`). A role that returns HTTP 400 is logged and skipped, and the other roles are still collected. The slug `switch` is not a role on this NetBox (the choice list is access-switch and core-switch, among others) and that request returns HTTP 400. `NETBOX_SITE` and `NETBOX_TENANT` are optional filters. The part number is the model key, falling back to the device-type model name. Each poll stores the last-seen count for the current month in the same SQLite file (`pyops_switch_count_month`). Four months are kept by default.
 
-`config/switch_lifecycle.yaml` marks a PID as legacy or new and holds the report's end-of-sale, end-of-vulnerability-support, and end-of-hardware-support dates. A model that is not in the file is `other` and shows on the Unclassified models table. Those YAML dates are `cisco_eox_*_timestamp_seconds{pid,source="yaml"}`.
+`config/switch_lifecycle.yaml` classifies a PID in this order. An exact model entry wins first. Matching is case-insensitive, and a trailing `-K9` is optional, so NetBox `SG300-28PP` matches `SG300-28PP-K9`. Those entries hold the report's end-of-sale, end-of-vulnerability-support, and end-of-hardware-support dates. When `CISCO_API_ENABLED=true` and EoX has announced an end-of-sale date for a PID that has no exact entry, the class is `legacy`. Family rules run after that. `^C9` (Catalyst 9000, including C9200, C9300, C9500, and C9606R) and `^C1000` are `new`. `^WS-C` and `^SG` are `legacy`. Anything else, such as `IGPS-9084GP-LA`, is `other` and is the only thing on the Unclassified models table. The `rule` label is `exact`, `family`, `eox`, or `none`. YAML dates are `cisco_eox_*_timestamp_seconds{pid,source="yaml"}`. A YAML or API date is also published under the NetBox spelling when that spelling differs by a trailing `-K9`, so the legacy table stays on one model row.
 
 When `CISCO_API_ENABLED=true`, the exporter calls the official Cisco Support APIs instead of the sncheck website (that page needs a browser login and is not scraped):
 
 1. Register an app at https://apiconsole.cisco.com (My Apps & Keys, grant type Client Credentials).
 2. Enable the EoX API and the Serial Number to Information API on that app.
 3. Put the client id and secret in `CISCO_API_CLIENT_ID` and `CISCO_API_CLIENT_SECRET`. The token URL is `https://id.cisco.com/oauth2/default/v1/token` (`grant_type=client_credentials`, no scope). If Cisco changes it, set `CISCO_API_TOKEN_URL` to the URL shown in the console.
-4. The token is cached until it expires. EoX is `GET /supporttools/eox/rest/5/EOXByProductID/1/<pids>` in batches of 20, for every switch part number from NetBox. Coverage is `GET /sn2info/v2/coverage/summary/serial_numbers/<serials>` in batches of 75, using the NetBox serial. HTTP 429 waits for `Retry-After`. Results are cached in the state database and refreshed every `CISCO_API_INTERVAL` seconds (default 86400). An API date replaces the YAML date for that PID. A PID the API does not know keeps the YAML date.
+4. The token is cached until it expires. EoX is `GET /supporttools/eox/rest/5/EOXByProductID/1/<pids>` in batches of 20, for every switch part number from NetBox. Coverage is `GET /sn2info/v2/coverage/summary/serial_numbers/<serials>` in batches of 75, using the NetBox serial. HTTP 429 waits for `Retry-After`. Results are cached in the state database and refreshed every `CISCO_API_INTERVAL` seconds (default 86400). An API date replaces the YAML date for that PID. A PID the API does not know keeps the YAML date. An announced end-of-sale date classifies that PID as `legacy` when no exact model entry already classified it (`rule="eox"`).
 
 #### Deploy and verify
 
@@ -627,7 +627,7 @@ sum by (model) (fmg_extenders_by_model{adom=~"$adom"})
 fmg_device_info{adom=~"$adom"}
 ```
 
-5.3 Legacy and New Switch tables. `class` is `legacy`, `new`, or `other`. Month columns are the `month` label. End of sale, end of vulnerability support, and end of hardware support prefer `source="api"` and fall back to `source="yaml"`.
+5.3 Legacy and New Switch tables. `class` is `legacy`, `new`, or `other`. `rule` is `exact` (a model line in the YAML), `family` (a prefix rule), `eox` (an announced end-of-sale date), or `none`. Unclassified (`class="other"`) is models that matched none of those. Month columns are the `month` label. End of sale, end of vulnerability support, and end of hardware support prefer `source="api"` and fall back to `source="yaml"`.
 
 ```promql
 pyops_switch_count_month{class="legacy"}
