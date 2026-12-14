@@ -138,7 +138,66 @@ def _epoch(value):
 
 
 def load_lifecycle(path: str = "") -> SwitchLifecycle:
-    path = path or resolve_lifecycle_path()
+    return _load_spec(path or resolve_lifecycle_path(), "switch")
+
+
+# Family rules for wireless PIDs. config/wireless_lifecycle.yaml replaces these
+# when that file is present, so the shipped file is the configurable source.
+DEFAULT_WIRELESS_FAMILY = {
+    "legacy": (
+        r"^AIR-CAP",
+        r"^AIR-AP1",
+        r"^AIR-AP2",
+        r"^AIR-AP3",
+        r"^AIR-CT",
+    ),
+    "new": (
+        r"^C91",
+        r"^CW91",
+        r"^C9800",
+    ),
+}
+
+
+def resolve_wireless_lifecycle_path() -> str:
+    explicit = env_str("WIRELESS_LIFECYCLE_FILE")
+    if explicit:
+        return explicit
+    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "config", "wireless_lifecycle.yaml"))
+    for path in ("/config/wireless_lifecycle.yaml", repo, "config/wireless_lifecycle.yaml"):
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def load_wireless_lifecycle(path: str = "") -> SwitchLifecycle:
+    """Wireless classes. A missing file uses DEFAULT_WIRELESS_FAMILY.
+
+    A present file is taken as written, including an empty family section,
+    so the rules stay configurable.
+    """
+    chosen = path or resolve_wireless_lifecycle_path()
+    if not chosen or not os.path.isfile(chosen):
+        return _family_spec(DEFAULT_WIRELESS_FAMILY)
+    return _load_spec(chosen, "wireless")
+
+
+def _family_spec(families: dict) -> SwitchLifecycle:
+    spec = SwitchLifecycle()
+    for klass, patterns in families.items():
+        if str(klass) not in ("legacy", "new"):
+            continue
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        for pat in patterns or []:
+            try:
+                spec.families.append((str(klass), re.compile(str(pat), re.IGNORECASE)))
+            except re.error as e:
+                log.warning("wireless lifecycle family %s %r is not a regex (%s)", klass, pat, e)
+    return spec
+
+
+def _load_spec(path: str, what: str) -> SwitchLifecycle:
     spec = SwitchLifecycle()
     if not path or not os.path.isfile(path):
         return spec
@@ -147,7 +206,7 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
         with open(path, encoding="utf-8") as fh:
             raw = yaml.safe_load(fh) or {}
     except (OSError, Exception) as e:  # noqa: BLE001
-        log.warning("switch lifecycle %s unreadable: %s", path, e)
+        log.warning("%s lifecycle %s unreadable: %s", what, path, e)
         return spec
     if not isinstance(raw, dict):
         return spec
@@ -155,7 +214,7 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
     if isinstance(family, dict):
         for klass, patterns in family.items():
             if str(klass) not in ("legacy", "new"):
-                log.warning("switch lifecycle family class %s ignored", klass)
+                log.warning("%s lifecycle family class %s ignored", what, klass)
                 continue
             if isinstance(patterns, str):
                 patterns = [patterns]
@@ -163,7 +222,7 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
                 try:
                     spec.families.append((str(klass), re.compile(str(pat), re.IGNORECASE)))
                 except re.error as e:
-                    log.warning("switch lifecycle family %s %r is not a regex (%s)", klass, pat, e)
+                    log.warning("%s lifecycle family %s %r is not a regex (%s)", what, klass, pat, e)
     for klass in ("legacy", "new"):
         for item in raw.get(klass) or []:
             if not isinstance(item, dict) or not item.get("model"):
@@ -179,7 +238,7 @@ def load_lifecycle(path: str = "") -> SwitchLifecycle:
             for key in pid_forms(model):
                 prev = spec.by_key.get(key)
                 if prev is not None and prev.model.upper() != model.upper():
-                    log.warning("switch lifecycle %s also matches %s; keeping %s", model, prev.model, prev.model)
+                    log.warning("%s lifecycle %s also matches %s; keeping %s", what, model, prev.model, prev.model)
                     continue
                 spec.by_key[key] = entry
     return spec

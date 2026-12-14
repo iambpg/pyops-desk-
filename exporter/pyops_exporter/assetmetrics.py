@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from .config import env_bool
-from .lifecycle import announced_sale_pids, has_announced_sale, load_lifecycle, pid_forms
+from .lifecycle import announced_sale_pids, has_announced_sale, load_lifecycle, load_wireless_lifecycle, pid_forms
 from .util import gauge, label
 
 
 def asset_families(store) -> list:
     lifecycle = load_lifecycle()
+    wireless = load_wireless_lifecycle()
     rows = store.switch_months()
-    return [_switch_counts(store, lifecycle, rows), *_eox(store, lifecycle, rows), *_coverage(store)]
+    return [_switch_counts(store, lifecycle, rows), *_eox(store, lifecycle, rows, extra=[wireless]), *_coverage(store)]
 
 
 def _inventory_spellings(rows) -> dict[str, str]:
@@ -85,20 +86,26 @@ def _eox_families():
     return sale, vuln, hw, mig
 
 
-def _eox(store, lifecycle, rows) -> list:
+def _eox(store, lifecycle, rows, extra=None) -> list:
     """YAML dates and API dates in one family. Grafana prefers source=api.
 
     A trailing -K9 is optional, so a YAML or API PID is also published under the
-    spelling NetBox stored. That keeps the legacy table on one model row.
+    spelling NetBox or the WLC collector stored. That keeps each lifecycle table
+    on one model row. Wireless YAML dates come from config/wireless_lifecycle.yaml.
     """
     sale, vuln, hw, mig = _eox_families()
     spellings = _inventory_spellings(rows)
-    for entry in lifecycle.entries():
-        dates = {
-            "end_of_sale": entry.end_of_sale, "end_of_vuln": entry.end_of_vuln, "end_of_hw": entry.end_of_hw,
-        }
-        for pid in _date_pids(entry.model, spellings):
-            _add_dates(sale, vuln, hw, pid, "yaml", dates)
+    for pid in store.wireless_pids():
+        text = str(pid or "").strip()
+        if text:
+            spellings.setdefault(text.upper(), text)
+    for spec in (lifecycle, *(extra or [])):
+        for entry in spec.entries():
+            dates = {
+                "end_of_sale": entry.end_of_sale, "end_of_vuln": entry.end_of_vuln, "end_of_hw": entry.end_of_hw,
+            }
+            for pid in _date_pids(entry.model, spellings):
+                _add_dates(sale, vuln, hw, pid, "yaml", dates)
     for row in store.eox_rows():
         if not any(row.get(key) for key in ("end_of_sale", "end_of_vuln", "end_of_hw", "migration_pid")):
             continue

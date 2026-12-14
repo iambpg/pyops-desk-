@@ -1,0 +1,43 @@
+# Wireless lifecycle for section 2.5.3 (WLC) and 2.5.4 (AP).
+#
+# Classification order, same as config/switch_lifecycle.yaml:
+# 1. Exact model, case-insensitive. A trailing -K9 is optional.
+#    These entries also hold fallback dates when CISCO_API_ENABLED is false
+#    or the EoX API returns nothing for that PID.
+# 2. When CISCO_API_ENABLED is true and EoX has announced an end-of-sale
+#    date, the class is legacy. This wins over a family rule.
+# 3. Family patterns below. First match wins. Anything else is Unclassified.
+#
+# Dates are end_of_sale (EoS), end_of_vulnerability_support (EoVSS), and
+# end_of_hw_support (LDoS / LastDateOfSupport). The API result wins when it
+# has a date. Edit the lists and restart the exporter.
+#
+# family patterns (edit these; they are the configurable rules):
+#   AIR-CAP*, AIR-AP1*, AIR-AP2*, AIR-AP3*  legacy access points
+#   C91*, CW91*                              new access points (Catalyst 9100, Wi-Fi 6/6E/7)
+#   AIR-CT*                                  legacy AireOS controllers
+#   C9800*                                   new Catalyst 9800 controllers
+
+family:
+  legacy:
+    - "^AIR-CAP"
+    - "^AIR-AP1"
+    - "^AIR-AP2"
+    - "^AIR-AP3"
+    - "^AIR-CT"
+  new:
+    - "^C91"
+    - "^CW91"
+    - "^C9800"
+
+# Exact models. Leave the lists empty until a PID needs a date the API does
+# not return. Example:
+# legacy:
+#   - model: AIR-CAP3702I-E-K9
+#     end_of_sale: 2018-04-30
+#     end_of_vulnerability_support: 2021-04-30
+#     end_of_hw_support: 2023-04-30
+# new:
+#   - model: C9800-80-K9
+legacy: []
+new: []

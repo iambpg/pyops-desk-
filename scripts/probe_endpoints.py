@@ -1,7 +1,7 @@
 """READ-ONLY API shape probe. Prints the structure (keys, types, truncated sample) of the responses the
 exporter relies on, so you can verify endpoints/versions on YOUR systems and paste the output back for tuning.
 
-  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan|fortimanager-descriptions|fortianalyzer-login|fortianalyzer-logsearch|fortianalyzer-fortiview [SERIAL|ADOM|DEVICE]
+  docker compose exec runner python /scripts/probe_endpoints.py dnac|ise|infoblox|fmg|faz|cisco|fortimanager-extenders|fortimanager-sdwan|fortimanager-descriptions|fortianalyzer-login|fortianalyzer-logsearch|fortianalyzer-fortiview|netbox-switches|wlc-targets|wlc-snmp|cisco-eox|cisco-sn [SERIAL|ADOM|DEVICE|IP]
 
 fortimanager-extenders prints keys only (no values, no secrets) for the FortiExtender candidate
 URLs against one ADOM and one device. Optional second argument is an ADOM name (for example pnp-sa).
@@ -11,6 +11,9 @@ fortimanager-descriptions [adom] lists distinct interface descriptions in pnp AD
 and prints each device name and serial (dvmdb sn).
 netbox-switches prints active switch counts by part number/model and the role slugs found.
 A role that returns HTTP 400 is skipped; the other roles are still collected.
+wlc-targets lists wireless controllers from NetBox (role WLC_ROLE, default wireless-controller)
+plus config/wlc_targets.yaml. It prints the name and the IP. The token is not printed.
+wlc-snmp <ip> reads sysDescr, the AP count, and the SSID list. The SNMP community is not printed.
 cisco-eox <pid,...> and cisco-sn <serial,...> call the official Cisco Support APIs (not cway.cisco.com/sncheck).
 
 fortianalyzer-login prints the FortiAnalyzer version and ADOM names.
@@ -913,6 +916,241 @@ def probe_cisco_eox(pids):
         )
 
 
+def _hide_secrets(text, *secrets) -> str:
+    out = str(text)
+    for secret in secrets:
+        if secret:
+            out = out.replace(str(secret), "***")
+    return out
+
+
+def probe_wlc_targets():
+    """Names and IPs of WLCs in NetBox, with wlc_targets.yaml applied. No token."""
+    base = env("NETBOX_URL", required=True).rstrip("/")
+    token = env("NETBOX_TOKEN", required=True)
+    role = (env("WLC_ROLE", "wireless-controller") or "wireless-controller").strip()
+    site = (env("NETBOX_SITE") or "").strip()
+    tenant = (env("NETBOX_TENANT") or "").strip()
+    raw = (env("NETBOX_VERIFY_SSL", "false") or "false").strip().lower()
+    verify = True if raw in ("1", "true", "yes", "on") else False if raw in ("0", "false", "no", "off", "") else raw
+    s = session(verify)
+    headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
+    params = {"status": "active", "limit": 200, "role": role}
+    if site:
+        params["site"] = site
+    if tenant:
+        params["tenant"] = tenant
+    url = base + "/api/dcim/devices/"
+    found = []
+    while url:
+        resp = s.get(url, headers=headers, params=params if url.endswith("/devices/") or url.endswith("/devices") else None, timeout=60)
+        print(f"GET {url.split('?')[0]} role={role} -> HTTP {resp.status_code}")
+        if resp.status_code == 400:
+            detail = (resp.text or "").replace("\n", " ").strip()
+            print(f"warning: role {role} returned HTTP 400, skipping: {detail[:300]}")
+            found = []
+            break
+        if resp.status_code >= 400:
+            print(resp.text[:300])
+            return
+        body = resp.json()
+        for row in body.get("results") or []:
+            status = row.get("status")
+            if isinstance(status, dict):
+                value = str(status.get("value") or status.get("label") or "").lower()
+                if value and value != "active":
+                    continue
+            name = str(row.get("name") or "").strip()
+            if not name:
+                continue
+            address = (row.get("primary_ip4") or {})
+            if isinstance(address, dict):
+                address = address.get("address") or address.get("display") or ""
+            ip = str(address or "").split("/", 1)[0].strip()
+            found.append({"name": name, "ip": ip})
+        url = body.get("next") or ""
+        params = None
+    extra = _wlc_yaml_targets()
+    merged = []
+    index = {}
+    for row in found:
+        if row["name"] in index:
+            continue
+        index[row["name"]] = len(merged)
+        merged.append(dict(row))
+    for row in extra:
+        if row["name"] in index:
+            merged[index[row["name"]]]["ip"] = row["ip"]
+        else:
+            index[row["name"]] = len(merged)
+            merged.append(dict(row))
+    shown = [row for row in merged if row.get("ip")]
+    skipped = [row["name"] for row in merged if not row.get("ip")]
+    print(f"wlcs={len(shown)}")
+    for row in shown:
+        print(f"  {row['name']}  {row['ip']}")
+    if skipped:
+        print("no primary_ip4 (add them to config/wlc_targets.yaml):")
+        for name in skipped:
+            print(f"  {name}")
+
+
+def _wlc_yaml_targets():
+    path = env("WLC_TARGETS_FILE", "/config/wlc_targets.yaml") or "/config/wlc_targets.yaml"
+    try:
+        import yaml
+        with open(path, encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        print(f"warning: {path} unreadable: {exc}")
+        return []
+    rows = raw.get("targets") if isinstance(raw, dict) else raw
+    out = []
+    for item in rows or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        ip = str(item.get("ip") or "").split("/", 1)[0].strip()
+        if name and ip:
+            out.append({"name": name, "ip": ip})
+    return out
+
+
+def probe_wlc_snmp(ip):
+    """sysDescr, AP count, and SSID list for one controller. The community is not printed."""
+    ip = (ip or "").strip()
+    if not ip:
+        print("usage: probe_endpoints.py wlc-snmp <ip>")
+        return
+    version = (env("WLC_SNMP_VERSION", "2c") or "2c").strip().lower()
+    community = env("WLC_SNMP_COMMUNITY", "") or ""
+    auth_pass = env("WLC_SNMP_V3_AUTH_PASS", "") or ""
+    priv_pass = env("WLC_SNMP_V3_PRIV_PASS", "") or ""
+    if version in {"3", "v3"}:
+        if not (env("WLC_SNMP_V3_USER", "") or ""):
+            print("missing WLC_SNMP_V3_USER")
+            return
+    elif not community:
+        print("missing WLC_SNMP_COMMUNITY")
+        return
+    try:
+        summary = _wlc_snmp_summary(ip)
+    except Exception as exc:  # noqa: BLE001
+        print("snmp failed:", _hide_secrets(exc, community, auth_pass, priv_pass))
+        return
+    print("sysDescr:", summary.get("sysdescr") or "")
+    print("aps:", summary.get("aps", 0))
+    print("ssids:")
+    for status, name in summary.get("ssids") or []:
+        print(f"  {status}  {name}")
+
+
+def _wlc_snmp_summary(ip) -> dict:
+    """Read-only GET of sysDescr and bulkwalk of AP names and SSIDs. No community in the result."""
+    import asyncio
+
+    return asyncio.run(_wlc_snmp_summary_async(ip))
+
+
+async def _wlc_snmp_summary_async(ip) -> dict:
+    from pysnmp.hlapi.asyncio import (
+        CommunityData,
+        ContextData,
+        ObjectIdentity,
+        ObjectType,
+        SnmpEngine,
+        UdpTransportTarget,
+        bulk_walk_cmd,
+        get_cmd,
+    )
+
+    community = env("WLC_SNMP_COMMUNITY", "") or ""
+    timeout = float(env("WLC_SNMP_TIMEOUT", "5") or 5)
+    retries = int(env("WLC_SNMP_RETRIES", "1") or 1)
+    max_rep = int(env("WLC_SNMP_MAX_REPETITIONS", "10") or 10)
+    deadline_s = float(env("WLC_CONTROLLER_TIMEOUT", "180") or 180)
+    host = ip.split("/", 1)[0].strip()
+    engine = SnmpEngine()
+    try:
+        target = await UdpTransportTarget.create((host, 161), timeout=timeout, retries=retries)
+        auth = CommunityData(community, mpModel=1)
+        sys_oid = "1.3.6.1.2.1.1.1.0"
+        err, status, _idx, binds = await get_cmd(
+            engine, auth, target, ContextData(),
+            ObjectType(ObjectIdentity(sys_oid)),
+            lookupMib=False,
+        )
+        if err or status:
+            raise RuntimeError(err or f"snmp status {status}")
+        sysdescr = ""
+        if binds:
+            raw = binds[0][1]
+            sysdescr = bytes(raw.asOctets()).decode("utf-8", "replace").replace("\x00", "").strip() if hasattr(raw, "asOctets") else str(raw)
+        ap_oids = (
+            "1.3.6.1.4.1.14179.2.2.1.1.3",  # bsnAPName
+            "1.3.6.1.4.1.9.9.513.1.1.1.1.5",  # cLApName, used when bsnAPName is empty
+        )
+        ssid_oid = "1.3.6.1.4.1.14179.2.1.1.1.2"  # bsnDot11EssSsid
+        admin_oid = "1.3.6.1.4.1.14179.2.1.1.1.6"  # bsnDot11EssAdminStatus
+        names = await _probe_walk(engine, auth, target, ap_oids[0], max_rep, deadline_s)
+        if not names:
+            names = await _probe_walk(engine, auth, target, ap_oids[1], max_rep, deadline_s)
+        ssids = await _probe_walk(engine, auth, target, ssid_oid, max_rep, deadline_s)
+        admin = await _probe_walk(engine, auth, target, admin_oid, max_rep, deadline_s)
+        listed = []
+        for idx, name in sorted(ssids.items()):
+            state = admin.get(idx)
+            if state in (1, "1"):
+                status = "enabled"
+            elif state in (0, "0"):
+                status = "disabled"
+            else:
+                status = "unknown"
+            text = " ".join(str(name).split())
+            if text:
+                listed.append((status, text))
+        return {"sysdescr": " ".join(sysdescr.split()), "aps": len(names), "ssids": listed}
+    finally:
+        try:
+            engine.close_dispatcher()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _probe_walk(engine, auth, target, column, max_rep, deadline_s):
+    import time
+    from pysnmp.hlapi.asyncio import ContextData, ObjectIdentity, ObjectType, bulk_walk_cmd
+
+    deadline = time.monotonic() + deadline_s
+    rows = {}
+    prefix = tuple(int(part) for part in column.split("."))
+    async for err, status, _idx, binds in bulk_walk_cmd(
+        engine, auth, target, ContextData(), 0, max_rep,
+        ObjectType(ObjectIdentity(column)),
+        lexicographicMode=False, ignoreNonIncreasingOid=True, lookupMib=False,
+    ):
+        if time.monotonic() > deadline:
+            raise TimeoutError("controller deadline")
+        if err or status:
+            raise RuntimeError(err or f"snmp status {status}")
+        for bind in binds or ():
+            oid = tuple(int(part) for part in bind[0].asTuple())
+            if oid[: len(prefix)] != prefix:
+                continue
+            raw = bind[1]
+            if hasattr(raw, "asOctets"):
+                value = bytes(raw.asOctets()).decode("utf-8", "replace").replace("\x00", "").strip()
+            else:
+                try:
+                    value = int(raw)
+                except (TypeError, ValueError):
+                    value = str(raw).strip()
+            rows[oid[len(prefix):]] = value
+    return rows
+
+
 def probe_cisco_sn(serials):
     """Coverage summary for serials. No token."""
     if not serials:
@@ -970,6 +1208,10 @@ if __name__ == "__main__":
         probe_fmg_descriptions(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "netbox-switches":
         probe_netbox_switches()
+    elif what == "wlc-targets":
+        probe_wlc_targets()
+    elif what == "wlc-snmp":
+        probe_wlc_snmp(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "cisco-eox":
         probe_cisco_eox(sys.argv[2] if len(sys.argv) > 2 else "")
     elif what == "cisco-sn":

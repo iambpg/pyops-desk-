@@ -1,4 +1,4 @@
-"""Cisco Support APIs for the switches NetBox already listed.
+"""Cisco Support APIs for NetBox switches and WLC/AP model PIDs.
 
 Disabled unless CISCO_API_ENABLED=true. Results are cached in the month store
 so a restart does not query Cisco again until CISCO_API_INTERVAL (default 1 day).
@@ -32,6 +32,20 @@ from ..util import gauge
 log = logging.getLogger(__name__)
 
 
+def product_ids(switches: list[dict], wireless_pids: list[str]) -> list[str]:
+    """Switch part numbers plus WLC and AP model PIDs. Unknown is not a PID."""
+    found = set()
+    for dev in switches or []:
+        pid = str(dev.get("part_number") or "").strip()
+        if pid and pid.lower() != "unknown":
+            found.add(pid)
+    for pid in wireless_pids or []:
+        text = str(pid or "").strip()
+        if text and text.lower() != "unknown":
+            found.add(text)
+    return sorted(found)
+
+
 class CiscoAssetsCollector(Collector):
     name = "cisco_api"
     prefix = "CISCO_API"
@@ -53,7 +67,7 @@ class CiscoAssetsCollector(Collector):
         inventory = store.switch_inventory()
         now = time.time()
         fresh_after = now - self.interval
-        pids = sorted({dev["part_number"] for dev in inventory if dev.get("part_number")})
+        pids = product_ids(inventory, store.wireless_pids())
         serials = [dev for dev in inventory if dev.get("serial")]
         cached_eox = {row["pid"]: row for row in store.eox_rows()}
         cached_cov = {row["serial"]: row for row in store.coverage_rows()}
