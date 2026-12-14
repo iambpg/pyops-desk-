@@ -6,3 +6,5 @@ prometheus_client>=0.21,<1
 requests>=2.32,<3
 urllib3>=2.2,<3
 tzdata
+# probe_endpoints.py wlc-snmp. Same pin as the exporter.
+pysnmp>=7.1.36,<7.2

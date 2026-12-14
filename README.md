@@ -140,13 +140,73 @@ Import `grafana/dashboards/pyops-service-operations-report.json` the same way (t
 | Overview | Live. Site availability %, sites with downtime, switch count, % legacy, link SLA breaches for `$month`. |
 | 1, 1.1–1.5 | Placeholder. Manual input for the month. |
 | 2.1, 2.1.1–2.1.4, 2.2, 2.2.1–2.2.7, 2.3, 2.3.1, 2.3.2, 2.4, 2.4.1, 2.8 | Live. Panels copied from `pyops-section2-service-availability.json` and `pyops-faz-report.json`. |
-| 2.5, 2.5.1–2.5.4 | Placeholder. Planned source: Cisco DNA Center / WLC. |
-| 2.6 | Placeholder. Planned source: Cisco DNA Center / SNMP. |
-| 2.7 | Placeholder. Planned source: Cisco DNA Center. |
+| 2.5, 2.5.1–2.5.4 | Live when `WLC_ENABLED=true`. SNMP to the WLCs (AireOS and Catalyst 9800). EoS / LDoS dates need `CISCO_API_ENABLED` or a filled `config/wireless_lifecycle.yaml`. |
+| 2.6 | Live from the existing Prometheus. Pick the snmp_exporter job in the **Switch job** variable. Reboots stay empty until that job scrapes `sysUpTime`. |
+| 2.7 | Live from PostgreSQL. The import asks for a `grafana-postgresql-datasource` (`${DS_POSTGRES}`). |
 | 3.1.1 | Partial. FortiManager and FortiAnalyzer firmware, hostname, and serial from `/sys/status`. FortiAnalyzer disk and log rate from `FAZ_STATS_URLS`. CPU, memory, EOL/EOS, and recommendations are still a placeholder (SNMP). |
 | 3.1.2, 3.1.3 | Placeholder. Planned source: ISE. |
 | 4, 4.1, 4.2 | Placeholder. Manual input; could be fed from the ITSM tool later. |
 | 5.1, 5.2, 5.3 | Live. Panels copied from `pyops-section5-ci-assets.json` and `pyops-switch-inventory.json`. |
+
+Importing the dashboard asks for Prometheus and for PostgreSQL (`grafana-postgresql-datasource`). Section 2.6 adds a **Switch job** variable: `label_values(up, job)` filtered by `.*switch.*|.*snmp.*`, multi-select. Choose the job your snmp_exporter v0.30.1 uses for the Cisco switches. The panels read that same Prometheus (`${DS_PROMETHEUS}`); this project does not scrape the switches. The availability table uses a `hostname` label when the series has one, otherwise `instance`. SAP code and location are not on the table. They can be joined from NetBox later.
+
+### 2.5 Wireless (WLC SNMP)
+
+`WLC_ENABLED` defaults to false. The collector is read-only SNMP (v2c, or v3 if you set it). It does not change the controller.
+
+Targets come from NetBox: `GET /api/dcim/devices/?role=wireless-controller&status=active` (`WLC_ROLE` changes the role slug). The device name is the `wlc` label. `primary_ip4` is the SNMP target, with the `/prefix` removed. Prefer IPs. DNS inside Docker has failed before. `NETBOX_URL`, `NETBOX_TOKEN`, and `NETBOX_VERIFY_SSL` are the same settings as the switch inventory. `NETBOX_SITE` and `NETBOX_TENANT` filter the query when they are set. A role NetBox rejects with HTTP 400 is logged and skipped.
+
+`config/wlc_targets.yaml` is optional. An entry with the same name replaces that controller's IP. A name NetBox does not return is added.
+
+`config/wireless_lifecycle.yaml` classifies WLC and AP PIDs the same way `config/switch_lifecycle.yaml` classifies switches: exact model, then an announced EoX end-of-sale date (`legacy`), then a family pattern. The shipped patterns are `AIR-CAP*`, `AIR-AP1*`, `AIR-AP2*`, `AIR-AP3*` legacy APs; `C91*`, `CW91*` new APs; `AIR-CT*` legacy WLCs; `C9800*` new WLCs. The exact-model lists are empty. Add a PID there when you need a fallback date. Edit the `family` patterns to change the rules.
+
+WLC and AP model PIDs are written into the month store. The existing Cisco Support collector (`CISCO_API_ENABLED`) looks those PIDs up with the same EoX-by-product-id cache the switches use. Dates are `cisco_eox_end_of_sale_timestamp_seconds` (EoS), `cisco_eox_end_of_vulnerability_support_timestamp_seconds` (EoVSS), and `cisco_eox_end_of_hw_support_timestamp_seconds` (LDoS). `source="api"` wins over `source="yaml"`. On a new database the first Cisco API pass can run before the first WLC poll has saved any PIDs. Restart the exporter after that first poll (the PIDs are already in the state database) or wait for `CISCO_API_INTERVAL`.
+
+Each controller is bulk-walked on its own deadline (`WLC_CONTROLLER_TIMEOUT`, default 600s) with at most `WLC_MAX_PARALLEL` walks at once (default 4), so one slow WLC cannot block the others. `WLC_SNMP_MAX_REPETITIONS` defaults to 10, which AireOS tolerates; a 9800 with about 5,000 APs can be raised toward 20. Client MAC addresses are not stored. The client total is the sum of `bsnDot11EssNumberOfMobileStations`. If that column is missing, the sum of per-radio `bsnAPIfLoadNumOfClients` is used. The mobile-station table is counted only when both of those are absent, and the MACs are discarded. `CISCO-LWAPP-AP-MIB` `cLApName` fills in an AP name when `bsnAPName` is empty. That MIB has no `cLApModel` or `cLApSerialNumber`; model and serial stay on `bsnAPModel` and `bsnAPSerialNumber`. The controller model and serial are `entPhysicalModelName` and `entPhysicalSerialNum` at index 1 (or the first non-empty row). The software version is parsed from `sysDescr`. AireOS often returns only `Cisco Controller` there.
+
+Every `$` in `.env` must be written `$$`. That includes `WLC_SNMP_COMMUNITY` and the SNMPv3 passwords.
+
+Metrics (one series per controller, SSID, or AP; no client MACs):
+
+| Metric | Labels |
+|---|---|
+| `wlc_up` | `wlc`, `ip` |
+| `wlc_info` | `wlc`, `ip`, `model`, `serial`, `version`, `class`, `rule` |
+| `wlc_ap_count` | `wlc` |
+| `wlc_client_count` | `wlc` |
+| `wlc_ssid_info` | `wlc`, `ssid`, `status` |
+| `wlc_ssid_clients` | `wlc`, `ssid` |
+| `wlc_ap_clients` | `wlc`, `ap`, `model` |
+| `wlc_ap_info` | `wlc`, `ap`, `model`, `serial` |
+| `wlc_ap_model_count` | `model`, `class`, `rule` |
+| `wlc_scrape_duration_seconds` | `wlc` |
+| `wlc_scrape_success` | `wlc` |
+
+`class` is `legacy`, `new`, or `other`. `rule` is `exact`, `family`, `eox`, or `none`. The dashboard shows `other` as Unclassified.
+
+```bash
+# On nttautomation-server, in /opt/arg/pyops-desk, after git pull.
+# .env (every $ in a secret is $$):
+#   WLC_ENABLED=true
+#   WLC_SNMP_COMMUNITY=...
+#   WLC_SNMP_VERSION=2c
+#   NETBOX_URL=... NETBOX_TOKEN=... NETBOX_VERIFY_SSL=false
+# optional: CISCO_API_ENABLED=true and the client id/secret, for EoS / LDoS
+docker compose up -d --build exporter runner
+docker compose exec runner python /scripts/probe_endpoints.py wlc-targets
+docker compose exec runner python /scripts/probe_endpoints.py wlc-snmp <wlc-ip>
+curl -s localhost:9877/metrics | grep -E '^wlc_' | head
+```
+
+`wlc-targets` prints the NetBox controllers and the YAML overrides (name and IP). `wlc-snmp <ip>` prints sysDescr, the AP count, and the SSID list. Neither command prints the community or the NetBox token.
+
+### 2.6 Switch availability
+
+No new collector. The panels use `up{job=~"$switch_job"}` from the Prometheus that already scrapes the switches with snmp_exporter v0.30.1. Set **Switch job** to that job (the default regex is `.*switch.*|.*snmp.*`; clear the regex in the variable settings if your job name does not match). Availability for the time-picker range is `avg_over_time(up[$__range])*100`. Downtime hours are the rest of that range. The count of switches below 100% and the overall LAN percentage are the other two stats. Reboots (possible power events) are `resets(sysUpTime{job=~"$switch_job"}[$__range])`. The stat and the reboot column are empty when `sysUpTime` is not scraped. The switch name is the `hostname` label when it is present, otherwise `instance`.
+
+### 2.7 Switch SOE
+
+The four tables and the overall stat run on the PostgreSQL datasource selected at import (`${DS_POSTGRES}`, plugin `grafana-postgresql-datasource`). They read `soe_compliance_region_summary`, `soe_compliance_results`, and `soe_compliance_missing_lines`. L3 summary colour is green below 1, semi-dark-orange from 1, yellow from 90, semi-dark-green from 99. L2 uses semi-dark-orange from 80 and `#EAB839` from 90. The overall stat is the average of `avg_compliance_pct` on the latest row per region and tier.
 
 ## 2. Add a script to the scheduler
 
@@ -196,6 +256,7 @@ Run `scripts/probe_endpoints.py <source>` and compare. Offline tests (`exporter/
 | FortiManager | `POST /jsonrpc`; `exec /sys/login/user`; `get /dvmdb/adom`, `/dvmdb/adom/<adom>/device` (`platform_str`, `platform_id`, `os_ver`, `ha_mode`, `ha_slave`). FortiExtenders: ADOM-wide candidates, then per device `extension-controller/extender` with fallback `extender-controller/extender`. `conn_status` 1=up 2=down, `conf_status` 1=insync 2=outofsync, `db_status` 1=modified | Integer codes vary by release (strings are also handled). API token auth needs FMG 7.2.2+. If `fmg_query_success{query="extenders"}` is 0, run `probe_endpoints.py fortimanager-extenders` and paste the key-only output. |
 | FortiAnalyzer | JSON-RPC 7.2: `exec /sys/login/user` or bearer `FAZ_API_TOKEN`; `get /sys/status`, `/dvmdb/adom/<adom>/device`. Log search `add/get/delete /logview/adom/<adom>/logsearch`. FortiView `add/get/delete /fortiview/adom/<adom>/<view>/run`. Time strings are local `FAZ_TIMEZONE` (CAT). Disk/log-rate still come from `FAZ_STATS_URLS`. | Field names differ by log type. Run `fortianalyzer-logsearch` and `fortianalyzer-fortiview` and adjust `config/faz_events.yaml` if `faz_query_success` is 0. |
 | Cisco Support | Token: `POST https://id.cisco.com/oauth2/default/v1/token` (older: `https://cloudsso.cisco.com/as/token.oauth2`); coverage: `GET https://apix.cisco.com/sn2info/v2/coverage/summary/serial_numbers/{sn,...}`; EoX: `GET https://apix.cisco.com/supporttools/eox/rest/5/EOXBySerialNumber/1/{sn,...}` | Token URL and API version in your API Console app; entitlement (CCO must have the contracts linked); rate limits (calls are batched 25/20 serials and paced by `CISCO_CALL_PAUSE_MS`). Override with `CISCO_TOKEN_URL` / `CISCO_API_BASE`. |
+| WLC | SNMP v2c GETBULK. `bsnDot11EssTable`, `bsnAPTable`, `bsnAPIfLoadParametersTable` (AIRESPACE-WIRELESS-MIB), `cLApName` if AP names are missing, `sysDescr`, `entPhysicalModelName.1`, `entPhysicalSerialNum.1`. | `wlc-snmp <ip>` prints sysDescr, the AP count, and the SSIDs. A missing table is skipped. The community is not printed. |
 
 ### FortiManager counts by model
 
@@ -617,7 +678,7 @@ When `CISCO_API_ENABLED=true`, the exporter calls the official Cisco Support API
 1. Register an app at https://apiconsole.cisco.com (My Apps & Keys, grant type Client Credentials).
 2. Enable the EoX API and the Serial Number to Information API on that app.
 3. Put the client id and secret in `CISCO_API_CLIENT_ID` and `CISCO_API_CLIENT_SECRET`. The token URL is `https://id.cisco.com/oauth2/default/v1/token` (`grant_type=client_credentials`, no scope). If Cisco changes it, set `CISCO_API_TOKEN_URL` to the URL shown in the console.
-4. The token is cached until it expires. EoX is `GET /supporttools/eox/rest/5/EOXByProductID/1/<pids>` in batches of 20, for every switch part number from NetBox. Coverage is `GET /sn2info/v2/coverage/summary/serial_numbers/<serials>` in batches of 75, using the NetBox serial. HTTP 429 waits for `Retry-After`. Results are cached in the state database and refreshed every `CISCO_API_INTERVAL` seconds (default 86400). An API date replaces the YAML date for that PID. A PID the API does not know keeps the YAML date. An announced end-of-sale date classifies that PID as `legacy` when no exact model entry already classified it (`rule="eox"`).
+4. The token is cached until it expires. EoX is `GET /supporttools/eox/rest/5/EOXByProductID/1/<pids>` in batches of 20, for every switch part number from NetBox and every WLC and AP model PID saved by the WLC collector. Coverage is `GET /sn2info/v2/coverage/summary/serial_numbers/<serials>` in batches of 75, using the NetBox switch serial (AP serials are not sent). HTTP 429 waits for `Retry-After`. Results are cached in the state database and refreshed every `CISCO_API_INTERVAL` seconds (default 86400). An API date replaces the YAML date for that PID. A PID the API does not know keeps the YAML date. An announced end-of-sale date classifies that PID as `legacy` when no exact model entry already classified it (`rule="eox"`).
 
 #### Deploy and verify
 

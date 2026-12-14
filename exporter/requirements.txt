@@ -2,3 +2,5 @@ prometheus_client>=0.21,<1
 requests>=2.32,<3
 urllib3>=2.2,<3
 PyYAML>=6,<7
+# Pure-Python SNMP. Numeric OIDs only, so the image does not need net-snmp.
+pysnmp>=7.1.36,<7.2

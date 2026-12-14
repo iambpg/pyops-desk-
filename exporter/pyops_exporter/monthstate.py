@@ -164,6 +164,10 @@ CREATE TABLE IF NOT EXISTS cisco_coverage (
   warranty_end REAL,
   fetched_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS wireless_pid (
+  pid TEXT PRIMARY KEY,
+  updated_at REAL NOT NULL
+);
 """
 
 
@@ -685,6 +689,12 @@ class _NullStore:
         return None
 
     def coverage_rows(self):
+        return []
+
+    def snapshot_wireless_pids(self, *args, **kwargs):
+        return None
+
+    def wireless_pids(self):
         return []
 
     def refresh(self, now: float):
@@ -1324,6 +1334,29 @@ class StateStore:
             }
             for serial, device, model, pid, covered, contract, warranty, fetched in rows
         ]
+
+    def snapshot_wireless_pids(self, pids: list[str], now: float) -> None:
+        """Replace the WLC and AP model PIDs the Cisco EoX lookup should query."""
+        clean = []
+        seen = set()
+        for pid in pids or []:
+            text = str(pid or "").strip()
+            if not text or text.lower() == "unknown" or text in seen:
+                continue
+            seen.add(text)
+            clean.append(text)
+        with self._lock:
+            self._exec("DELETE FROM wireless_pid")
+            if clean:
+                self._db.executemany(
+                    "INSERT INTO wireless_pid (pid, updated_at) VALUES (?, ?)",
+                    [(pid, now) for pid in clean],
+                )
+
+    def wireless_pids(self) -> list[str]:
+        with self._lock:
+            rows = self._exec("SELECT pid FROM wireless_pid ORDER BY pid").fetchall()
+        return [pid for (pid,) in rows]
 
 
 _stores: dict = {}

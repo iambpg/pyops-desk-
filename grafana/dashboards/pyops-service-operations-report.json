@@ -7,6 +7,14 @@
       "type": "datasource",
       "pluginId": "prometheus",
       "pluginName": "Prometheus"
+    },
+    {
+      "name": "DS_POSTGRES",
+      "label": "PostgreSQL",
+      "description": "PostgreSQL with soe_compliance_region_summary, soe_compliance_results, and soe_compliance_missing_lines (grafana-postgresql-datasource)",
+      "type": "datasource",
+      "pluginId": "grafana-postgresql-datasource",
+      "pluginName": "PostgreSQL"
     }
   ],
   "__requires": [
@@ -14,6 +22,12 @@
       "type": "datasource",
       "id": "prometheus",
       "name": "Prometheus",
+      "version": "1.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-postgresql-datasource",
+      "name": "PostgreSQL",
       "version": "1.0.0"
     }
   ],
@@ -24,7 +38,7 @@
   ],
   "timezone": "Africa/Johannesburg",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "5m",
   "time": {
@@ -172,6 +186,38 @@
         "hide": 0,
         "skipUrlSync": false,
         "allValue": ".*"
+      },
+      {
+        "name": "switch_job",
+        "label": "Switch job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "definition": "label_values(up, job)",
+        "query": {
+          "query": "label_values(up, job)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 2,
+        "regex": ".*switch.*|.*snmp.*",
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*switch.*|.*snmp.*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
       }
     ]
   },
@@ -203,7 +249,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Month** (`$month`, `pyops_state_month`, Africa/Johannesburg) selects site, link, vendor, and switch counts. The time picker is the range for FortiAnalyzer hub, FortiView, CPU, memory, and link utilisation (`max_over_time` over `$__range`).\n\n**ADOM** filters FortiManager and FortiAnalyzer series. **Class**, **Model**, and **Role** filter the switch panels in section 5.\n\nHeadline stats are the selected month and are not narrowed by ADOM, class, or model. In section 2, tables from the Section 2 dashboard are the month store. Tables from the FortiAnalyzer report, under the same heading, are the last FAZ window."
+        "content": "**Month** (`$month`, `pyops_state_month`, Africa/Johannesburg) selects site, link, vendor, and switch counts. The time picker is the range for FortiAnalyzer hub, FortiView, CPU, memory, and link utilisation (`max_over_time` over `$__range`).\n\n**ADOM** filters FortiManager and FortiAnalyzer series. **Class**, **Model**, and **Role** filter the switch panels in section 5.\n\nHeadline stats are the selected month and are not narrowed by ADOM, class, or model. In section 2, tables from the Section 2 dashboard are the month store. Tables from the FortiAnalyzer report, under the same heading, are the last FAZ window.\n\n**Switch job** (`$switch_job`) selects the existing snmp_exporter job for section 2.6. The dropdown is `label_values(up, job)` filtered by `.*switch.*|.*snmp.*`. Section 2.6 uses the time picker. Section 2.7 uses the PostgreSQL datasource chosen at import."
       },
       "id": 2
     },
@@ -4349,19 +4395,196 @@
       }
     },
     {
-      "type": "text",
-      "title": "2.5 Wireless",
+      "id": 146,
+      "type": "stat",
+      "title": "WLCs up",
+      "description": "sum(wlc_up). 1 when the controller answered SNMP. A controller that timed out stays at 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
+        "h": 4,
+        "w": 8,
         "x": 0,
-        "y": 334,
-        "w": 24,
-        "h": 3
+        "y": 334
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum(wlc_up)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
       },
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / WLC"
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 147,
+      "type": "stat",
+      "title": "Access points",
+      "description": "sum(wlc_ap_count) across controllers whose scrape succeeded.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
-      "id": 76
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 334
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum(wlc_ap_count)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 148,
+      "type": "stat",
+      "title": "Wireless clients",
+      "description": "sum(wlc_client_count). Per controller this is the sum of bsnDot11EssNumberOfMobileStations when that column is present.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 334
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum(wlc_client_count)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
     },
     {
       "id": 77,
@@ -4373,23 +4596,124 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 337
+        "y": 338
       }
     },
     {
-      "type": "text",
+      "id": 149,
+      "type": "table",
       "title": "2.5.1 Active SSIDs",
+      "description": "WLC, SSID, admin status, and clients. wlc_ssid_info and wlc_ssid_clients. Status is bsnDot11EssAdminStatus (enabled or disabled). Disabled SSIDs stay in the table so the status is visible.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
-        "x": 0,
-        "y": 338,
+        "h": 10,
         "w": 24,
-        "h": 3
+        "x": 0,
+        "y": 339
       },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "wlc_ssid_info",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "wlc_ssid_clients",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "B"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byFields": [
+              "wlc",
+              "ssid"
+            ],
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "rule": true,
+              "pid": true,
+              "source": true,
+              "hostname": true,
+              "switch_name": true,
+              "Value #A": true
+            },
+            "renameByName": {
+              "wlc": "WLC",
+              "ssid": "SSID",
+              "status": "Status",
+              "Value #B": "Clients"
+            },
+            "indexByName": {
+              "WLC": 0,
+              "SSID": 1,
+              "Status": 2,
+              "Clients": 3
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Clients",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / WLC"
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
       },
-      "id": 78
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "id": 79,
@@ -4401,23 +4725,167 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 341
+        "y": 349
       }
     },
     {
-      "type": "text",
-      "title": "2.5.2 Top utilized APs by User Count",
+      "id": 150,
+      "type": "barchart",
+      "title": "2.5.2 Top 20 APs by user count",
+      "description": "topk(20, wlc_ap_clients). Clients are bsnAPIfLoadNumOfClients summed across radios. No client MAC addresses.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
+        "h": 10,
+        "w": 12,
         "x": 0,
-        "y": 342,
-        "w": 24,
-        "h": 3
+        "y": 350
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "topk(20, wlc_ap_clients)",
+          "instant": true,
+          "legendFormat": "{{wlc}} / {{ap}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "No data"
+        },
+        "overrides": []
       },
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / WLC"
+        "orientation": "horizontal",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0,
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "barRadius": 0,
+        "fullHighlight": false,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "text": {
+          "valueSize": 0
+        }
+      }
+    },
+    {
+      "id": 151,
+      "type": "table",
+      "title": "2.5.2 Top 20 APs by user count",
+      "description": "Same top 20 as the bar. wlc_ap_clients{wlc,ap,model}.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
-      "id": 80
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 350
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "topk(20, wlc_ap_clients)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "rule": true,
+              "pid": true,
+              "source": true,
+              "hostname": true,
+              "switch_name": true,
+              "class": true
+            },
+            "renameByName": {
+              "wlc": "WLC",
+              "ap": "AP",
+              "model": "Model",
+              "Value": "Clients"
+            },
+            "indexByName": {
+              "WLC": 0,
+              "AP": 1,
+              "Model": 2,
+              "Clients": 3
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Clients",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "id": 81,
@@ -4429,23 +4897,158 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 345
+        "y": 360
       }
     },
     {
-      "type": "text",
+      "id": 152,
+      "type": "table",
       "title": "2.5.3 WLC Lifecycle Management",
+      "description": "wlc_info for WLC, IP, model, serial, version, and class. EoS is cisco_eox_end_of_sale_timestamp_seconds and LDoS is cisco_eox_end_of_hw_support_timestamp_seconds (source=api, else source=yaml). Class comes from config/wireless_lifecycle.yaml. Dates appear after CISCO_API_ENABLED has looked the model PIDs up, or when a YAML date is filled in.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
-        "x": 0,
-        "y": 346,
+        "h": 10,
         "w": 24,
-        "h": 3
+        "x": 0,
+        "y": 361
       },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(wlc_info, \"class\", \"Unclassified\", \"class\", \"^other$\")",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (wlc) (wlc_info * on(model) group_left() (label_replace(max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source=\"api\"}) or max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source=\"yaml\"}), \"model\", \"$1\", \"pid\", \"(.*)\")))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (wlc) (wlc_info * on(model) group_left() (label_replace(max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source=\"api\"}) or max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source=\"yaml\"}), \"model\", \"$1\", \"pid\", \"(.*)\")))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "C"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "wlc",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "rule": true,
+              "pid": true,
+              "source": true,
+              "hostname": true,
+              "switch_name": true,
+              "Value #A": true
+            },
+            "renameByName": {
+              "wlc": "WLC",
+              "ip": "IP",
+              "model": "Model",
+              "serial": "Serial",
+              "version": "Version",
+              "class": "Class",
+              "Value #B": "EoS",
+              "Value #C": "LDoS"
+            },
+            "indexByName": {
+              "WLC": 0,
+              "IP": 1,
+              "Model": 2,
+              "Serial": 3,
+              "Version": 4,
+              "EoS": 5,
+              "LDoS": 6,
+              "Class": 7
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "WLC",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / WLC"
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
       },
-      "id": 82
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(EoS|LDoS)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 83,
@@ -4457,23 +5060,264 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 349
+        "y": 371
       }
     },
     {
-      "type": "text",
-      "title": "2.5.4 AP Lifecycle Management",
+      "id": 153,
+      "type": "piechart",
+      "title": "AP legacy / new",
+      "description": "sum by (class) (wlc_ap_model_count). Access points, not model rows. other is shown as Unclassified.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
+        "h": 10,
+        "w": 8,
         "x": 0,
-        "y": 350,
-        "w": 24,
-        "h": 3
+        "y": 372
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (class) (label_replace(wlc_ap_model_count, \"class\", \"Unclassified\", \"class\", \"^other$\"))",
+          "instant": true,
+          "legendFormat": "{{class}}",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short",
+          "noValue": "No data"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "legacy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "new"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Unclassified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / WLC"
+        "pieType": "donut",
+        "displayLabels": [
+          "name",
+          "percent"
+        ],
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "values": [
+            "value",
+            "percent"
+          ],
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 154,
+      "type": "table",
+      "title": "2.5.4 AP Lifecycle Management",
+      "description": "Model, count, EoS, LDoS, and class. wlc_ap_model_count joined to the same Cisco EoX dates as the WLC table.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
-      "id": 84
+      "gridPos": {
+        "h": 10,
+        "w": 16,
+        "x": 8,
+        "y": 372
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (model, class) (label_replace(wlc_ap_model_count, \"class\", \"Unclassified\", \"class\", \"^other$\"))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (model) (label_replace(max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source=\"api\"}) or max by (pid) (cisco_eox_end_of_sale_timestamp_seconds{source=\"yaml\"}), \"model\", \"$1\", \"pid\", \"(.*)\")) and on (model) sum by (model) (wlc_ap_model_count)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (model) (label_replace(max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source=\"api\"}) or max by (pid) (cisco_eox_end_of_hw_support_timestamp_seconds{source=\"yaml\"}), \"model\", \"$1\", \"pid\", \"(.*)\")) and on (model) sum by (model) (wlc_ap_model_count)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "C"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "model",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "rule": true,
+              "pid": true,
+              "source": true,
+              "hostname": true,
+              "switch_name": true,
+              "Value": true
+            },
+            "renameByName": {
+              "model": "Model",
+              "class": "Class",
+              "Value #A": "Count",
+              "Value #B": "EoS",
+              "Value #C": "LDoS"
+            },
+            "indexByName": {
+              "Model": 0,
+              "Count": 1,
+              "EoS": 2,
+              "LDoS": 3,
+              "Class": 4
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Count",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(EoS|LDoS)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 85,
@@ -4485,23 +5329,365 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 353
+        "y": 382
       }
     },
     {
-      "type": "text",
-      "title": "2.6 Switch Availability (LAN)",
+      "id": 155,
+      "type": "stat",
+      "title": "Overall LAN availability %",
+      "description": "Unweighted mean of per-switch avg_over_time(up[$__range])*100 for the selected Switch job. Pick the snmp_exporter job in the variable. The report's SAP code and location columns can be joined from NetBox later.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
       "gridPos": {
+        "h": 4,
+        "w": 8,
         "x": 0,
-        "y": 354,
-        "w": 24,
-        "h": 3
+        "y": 383
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "avg(avg_over_time(up{job=~\"$switch_job\"}[$__range])) * 100",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 2,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
       },
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center / SNMP"
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 156,
+      "type": "stat",
+      "title": "Switches below 100%",
+      "description": "How many selected switches were not up for the whole time range. 0 when every selected switch stayed up.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
-      "id": 86
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 383
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "count(avg_over_time(up{job=~\"$switch_job\"}[$__range]) < 1) or on() vector(0)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 157,
+      "type": "stat",
+      "title": "Reboots (possible power events)",
+      "description": "Sum of resets(sysUpTime) over the time range. Empty when snmp_exporter is not scraping sysUpTime. A drop in sysUpTime is a reboot, which may be a power event.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 383
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum(resets(sysUpTime{job=~\"$switch_job\"}[$__range]))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 158,
+      "type": "table",
+      "title": "Switch availability",
+      "description": "Instance is the hostname label when that label exists, otherwise the Prometheus instance. Availability % is avg_over_time(up{job=~\"$switch_job\"}[$__range])*100. Downtime hours is the rest of the selected range. Reboots (possible power events) is resets(sysUpTime) and stays empty when that metric is not scraped. SAP code and location are not on this table; they can be joined from NetBox later. These series come from the existing Prometheus (${DS_PROMETHEUS}), not from pyops-exporter.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 387
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(label_replace(avg_over_time(up{job=~\"$switch_job\"}[$__range]) * 100, \"switch_name\", \"$1\", \"instance\", \"(.+)\"), \"switch_name\", \"$1\", \"hostname\", \"(.+)\")",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(label_replace((1 - avg_over_time(up{job=~\"$switch_job\"}[$__range])) * ($__range_s / 3600), \"switch_name\", \"$1\", \"instance\", \"(.+)\"), \"switch_name\", \"$1\", \"hostname\", \"(.+)\")",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(label_replace(resets(sysUpTime{job=~\"$switch_job\"}[$__range]), \"switch_name\", \"$1\", \"instance\", \"(.+)\"), \"switch_name\", \"$1\", \"hostname\", \"(.+)\")",
+          "instant": true,
+          "legendFormat": "",
+          "range": false,
+          "refId": "C"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "switch_name",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "hostname": true
+            },
+            "renameByName": {
+              "switch_name": "Switch",
+              "Value #A": "Availability %",
+              "Value #B": "Downtime hrs",
+              "Value #C": "Reboots (possible power events)"
+            },
+            "indexByName": {
+              "Switch": 0,
+              "Availability %": 1,
+              "Downtime hrs": 2,
+              "Reboots (possible power events)": 3
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Availability %",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Availability %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Downtime hrs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reboots (possible power events)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": 87,
@@ -4513,23 +5699,425 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 357
+        "y": 399
       }
     },
     {
-      "type": "text",
-      "title": "2.7 Switch Standard Operating Environment (SOE)",
+      "id": 159,
+      "type": "stat",
+      "title": "Overall SOE compliance %",
+      "description": "AVG(avg_compliance_pct) of the latest soe_compliance_region_summary row per region and tier. Requires the PostgreSQL datasource selected at import.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
+      },
       "gridPos": {
+        "h": 4,
+        "w": 8,
         "x": 0,
-        "y": 358,
-        "w": 24,
-        "h": 3
+        "y": 400
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT AVG(avg_compliance_pct) AS overall_compliance_pct FROM (SELECT DISTINCT ON (region, switch_tier) avg_compliance_pct FROM soe_compliance_region_summary ORDER BY region, switch_tier, run_timestamp DESC) latest;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 1,
+          "mappings": [],
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
       },
       "options": {
-        "mode": "markdown",
-        "content": "Not yet automated - planned source: Cisco DNA Center"
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 160,
+      "type": "table",
+      "title": "L3 switches",
+      "description": "Latest soe_compliance_region_summary row per region for switch_tier L3.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
       },
-      "id": 88
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 404
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT DISTINCT ON (region) * FROM soe_compliance_region_summary WHERE switch_tier = 'L3' ORDER BY region, run_timestamp DESC;",
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "id": true,
+              "reachable_switches": true,
+              "run_timestamp": true
+            },
+            "renameByName": {},
+            "indexByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_compliance_pct"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 90
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 99
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 161,
+      "type": "table",
+      "title": "L3 Switches Missing Config",
+      "description": "Missing SOE lines for each L3 switch at that switch's latest run.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 412
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT r.hostname, r.region, r.compliance_pct, m.missing_line FROM soe_compliance_results r JOIN soe_compliance_missing_lines m ON m.hostname = r.hostname AND m.run_timestamp = r.run_timestamp WHERE r.switch_tier = 'L3' AND r.run_timestamp = (SELECT MAX(r2.run_timestamp) FROM soe_compliance_results r2 WHERE r2.hostname = r.hostname AND r2.switch_tier = 'L3') ORDER BY r.compliance_pct ASC, r.hostname, m.missing_line;",
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "id": true,
+              "reachable_switches": true,
+              "run_timestamp": true
+            },
+            "renameByName": {},
+            "indexByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 162,
+      "type": "table",
+      "title": "L2 switches",
+      "description": "Latest soe_compliance_region_summary row per region for switch_tier L2.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 422
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT DISTINCT ON (region) * FROM soe_compliance_region_summary WHERE switch_tier = 'L2' ORDER BY region, run_timestamp DESC;",
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "id": true,
+              "reachable_switches": true,
+              "run_timestamp": true
+            },
+            "renameByName": {},
+            "indexByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_compliance_pct"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0
+                    },
+                    {
+                      "color": "semi-dark-orange",
+                      "value": 80
+                    },
+                    {
+                      "color": "#EAB839",
+                      "value": 90
+                    },
+                    {
+                      "color": "semi-dark-green",
+                      "value": 99
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 163,
+      "type": "table",
+      "title": "L2 Switches Missing Config",
+      "description": "Missing SOE lines for each L2 switch at that switch's latest run.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_POSTGRES}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 432
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_POSTGRES}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT r.hostname, r.region, r.compliance_pct, m.missing_line FROM soe_compliance_results r JOIN soe_compliance_missing_lines m ON m.hostname = r.hostname AND m.run_timestamp = r.run_timestamp WHERE r.switch_tier = 'L2' AND r.run_timestamp = (SELECT MAX(r2.run_timestamp) FROM soe_compliance_results r2 WHERE r2.hostname = r.hostname AND r2.switch_tier = 'L2') ORDER BY r.compliance_pct ASC, r.hostname, m.missing_line;",
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "id": true,
+              "reachable_switches": true,
+              "run_timestamp": true
+            },
+            "renameByName": {},
+            "indexByName": {}
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [],
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No data",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      }
     },
     {
       "id": 89,
@@ -4541,7 +6129,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 361
+        "y": 442
       }
     },
     {
@@ -4549,7 +6137,7 @@
       "title": "2.8 Vendor Availability",
       "gridPos": {
         "x": 0,
-        "y": 362,
+        "y": 443,
         "w": 24,
         "h": 10
       },
@@ -4699,7 +6287,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 372
+        "y": 453
       }
     },
     {
@@ -4712,7 +6300,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 373
+        "y": 454
       }
     },
     {
@@ -4720,7 +6308,7 @@
       "title": "3.1.1 Overview",
       "gridPos": {
         "x": 0,
-        "y": 374,
+        "y": 455,
         "w": 24,
         "h": 5
       },
@@ -4740,7 +6328,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 379,
+        "y": 460,
         "w": 24,
         "h": 8
       },
@@ -4830,7 +6418,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 387,
+        "y": 468,
         "w": 8,
         "h": 7
       },
@@ -4883,7 +6471,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 387,
+        "y": 468,
         "w": 16,
         "h": 7
       },
@@ -4912,7 +6500,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 394,
+        "y": 475,
         "w": 8,
         "h": 4
       },
@@ -4980,7 +6568,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 394,
+        "y": 475,
         "w": 8,
         "h": 4
       },
@@ -5048,7 +6636,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 394,
+        "y": 475,
         "w": 8,
         "h": 4
       },
@@ -5115,7 +6703,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 398,
+        "y": 479,
         "w": 8,
         "h": 4
       },
@@ -5157,7 +6745,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 398,
+        "y": 479,
         "w": 8,
         "h": 4
       },
@@ -5199,7 +6787,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 398,
+        "y": 479,
         "w": 8,
         "h": 4
       },
@@ -5242,7 +6830,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 402
+        "y": 483
       }
     },
     {
@@ -5250,7 +6838,7 @@
       "title": "3.1.2 Certificate Tracking",
       "gridPos": {
         "x": 0,
-        "y": 403,
+        "y": 484,
         "w": 24,
         "h": 3
       },
@@ -5270,7 +6858,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 406
+        "y": 487
       }
     },
     {
@@ -5278,7 +6866,7 @@
       "title": "3.1.3 Identity Service Engine (ISE)",
       "gridPos": {
         "x": 0,
-        "y": 407,
+        "y": 488,
         "w": 24,
         "h": 3
       },
@@ -5298,7 +6886,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 410
+        "y": 491
       }
     },
     {
@@ -5306,7 +6894,7 @@
       "title": "4. Change Management",
       "gridPos": {
         "x": 0,
-        "y": 411,
+        "y": 492,
         "w": 24,
         "h": 3
       },
@@ -5326,7 +6914,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 414
+        "y": 495
       }
     },
     {
@@ -5334,7 +6922,7 @@
       "title": "4.1 Completed",
       "gridPos": {
         "x": 0,
-        "y": 415,
+        "y": 496,
         "w": 24,
         "h": 3
       },
@@ -5354,7 +6942,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 418
+        "y": 499
       }
     },
     {
@@ -5362,7 +6950,7 @@
       "title": "4.2 Upcoming",
       "gridPos": {
         "x": 0,
-        "y": 419,
+        "y": 500,
         "w": 24,
         "h": 3
       },
@@ -5382,7 +6970,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 422
+        "y": 503
       }
     },
     {
@@ -5395,7 +6983,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 423
+        "y": 504
       }
     },
     {
@@ -5408,7 +6996,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 424,
+        "y": 505,
         "w": 24,
         "h": 10
       },
@@ -5479,7 +7067,7 @@
       "title": "How to read this dashboard",
       "gridPos": {
         "x": 0,
-        "y": 434,
+        "y": 515,
         "w": 24,
         "h": 4
       },
@@ -5499,7 +7087,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 438,
+        "y": 519,
         "w": 4,
         "h": 4
       },
@@ -5563,7 +7151,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 438,
+        "y": 519,
         "w": 3,
         "h": 4
       },
@@ -5627,7 +7215,7 @@
       },
       "gridPos": {
         "x": 7,
-        "y": 438,
+        "y": 519,
         "w": 3,
         "h": 4
       },
@@ -5691,7 +7279,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 438,
+        "y": 519,
         "w": 3,
         "h": 4
       },
@@ -5755,7 +7343,7 @@
       },
       "gridPos": {
         "x": 13,
-        "y": 438,
+        "y": 519,
         "w": 3,
         "h": 4
       },
@@ -5819,7 +7407,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 438,
+        "y": 519,
         "w": 4,
         "h": 4
       },
@@ -5897,7 +7485,7 @@
       },
       "gridPos": {
         "x": 20,
-        "y": 438,
+        "y": 519,
         "w": 4,
         "h": 4
       },
@@ -5960,7 +7548,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 442
+        "y": 523
       }
     },
     {
@@ -5973,7 +7561,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 443,
+        "y": 524,
         "w": 24,
         "h": 12
       },
@@ -6041,7 +7629,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 455
+        "y": 536
       }
     },
     {
@@ -6049,7 +7637,7 @@
       "title": "5.3 Lifecycle Management",
       "gridPos": {
         "x": 0,
-        "y": 456,
+        "y": 537,
         "w": 24,
         "h": 3
       },
@@ -6069,7 +7657,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 459,
+        "y": 540,
         "w": 24,
         "h": 12
       },
@@ -6223,7 +7811,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 471,
+        "y": 552,
         "w": 24,
         "h": 12
       },
@@ -6320,7 +7908,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 483,
+        "y": 564,
         "w": 24,
         "h": 12
       },
@@ -6417,7 +8005,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 495,
+        "y": 576,
         "w": 16,
         "h": 10
       },
@@ -6535,7 +8123,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 495,
+        "y": 576,
         "w": 8,
         "h": 10
       },
@@ -6609,7 +8197,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 505,
+        "y": 586,
         "w": 8,
         "h": 9
       },
@@ -6723,7 +8311,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 505,
+        "y": 586,
         "w": 8,
         "h": 9
       },
@@ -6859,7 +8447,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 505,
+        "y": 586,
         "w": 8,
         "h": 9
       },
@@ -6934,7 +8522,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 514,
+        "y": 595,
         "w": 24,
         "h": 11
       },
@@ -7055,7 +8643,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 525,
+        "y": 606,
         "w": 24,
         "h": 12
       },
@@ -7211,7 +8799,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 537,
+        "y": 618,
         "w": 12,
         "h": 10
       },
@@ -7301,7 +8889,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 537,
+        "y": 618,
         "w": 12,
         "h": 10
       },
@@ -7391,7 +8979,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 547,
+        "y": 628,
         "w": 8,
         "h": 4
       },
@@ -7455,7 +9043,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 547,
+        "y": 628,
         "w": 8,
         "h": 4
       },
@@ -7519,7 +9107,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 547,
+        "y": 628,
         "w": 8,
         "h": 4
       },
@@ -7597,7 +9185,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 551,
+        "y": 632,
         "w": 8,
         "h": 8
       },
@@ -7708,7 +9296,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 551,
+        "y": 632,
         "w": 16,
         "h": 8
       },
@@ -7799,7 +9387,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 559,
+        "y": 640,
         "w": 24,
         "h": 10
       },

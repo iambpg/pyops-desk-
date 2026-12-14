@@ -1,0 +1,14 @@
+# Extra WLC SNMP targets, and overrides for NetBox.
+#
+# NetBox GET /api/dcim/devices/?role=wireless-controller&status=active
+# supplies the default list. The device name is the hostname label.
+# primary_ip4 is the SNMP target, with the /prefix removed.
+#
+# An entry here with the same name replaces that controller's IP.
+# A name NetBox does not return is added.
+# Prefer IPs. DNS inside Docker has failed before.
+#
+# targets:
+#   - name: wlc-jhb-1
+#     ip: 10.1.2.3
+targets: []
