@@ -131,6 +131,23 @@ Otherwise restart the Prometheus process or container. Optional rules you can co
 
 Grafana: import `grafana/dashboards/pyops-overview.json` and `grafana/dashboards/pyops-section2-service-availability.json` (Dashboards > New > Import). The Section 2 dashboard asks for a Prometheus datasource (`${DS_PROMETHEUS}`). The overview dashboard expects datasource uid `pyops-prom`; pick yours in the import dialog if the uid differs.
 
+### PnP Service Operations Report
+
+Import `grafana/dashboards/pyops-service-operations-report.json` the same way (title **PnP Service Operations Report**, uid `pyops-service-ops-report`, tag `pyops`, datasource `${DS_PROMETHEUS}`). Each numbered heading is a collapsible row. **Month** is `pyops_state_month`. **ADOM**, **Class**, **Model**, and **Role** are the variables the copied panels already use. Section 2 tables are the month store; FortiAnalyzer tables under the same heading are the last FAZ window.
+
+| Rows | Status |
+|---|---|
+| Overview | Live. Site availability %, sites with downtime, switch count, % legacy, link SLA breaches for `$month`. |
+| 1, 1.1–1.5 | Placeholder. Manual input for the month. |
+| 2.1, 2.1.1–2.1.4, 2.2, 2.2.1–2.2.7, 2.3, 2.3.1, 2.3.2, 2.4, 2.4.1, 2.8 | Live. Panels copied from `pyops-section2-service-availability.json` and `pyops-faz-report.json`. |
+| 2.5, 2.5.1–2.5.4 | Placeholder. Planned source: Cisco DNA Center / WLC. |
+| 2.6 | Placeholder. Planned source: Cisco DNA Center / SNMP. |
+| 2.7 | Placeholder. Planned source: Cisco DNA Center. |
+| 3.1.1 | Partial. FortiManager and FortiAnalyzer firmware, hostname, and serial from `/sys/status`. FortiAnalyzer disk and log rate from `FAZ_STATS_URLS`. CPU, memory, EOL/EOS, and recommendations are still a placeholder (SNMP). |
+| 3.1.2, 3.1.3 | Placeholder. Planned source: ISE. |
+| 4, 4.1, 4.2 | Placeholder. Manual input; could be fed from the ITSM tool later. |
+| 5.1, 5.2, 5.3 | Live. Panels copied from `pyops-section5-ci-assets.json` and `pyops-switch-inventory.json`. |
+
 ## 2. Add a script to the scheduler
 
 1. Put the script in `scripts/` (e.g. `scp my_check.py <user>@<host>:/opt/arg/pyops-desk/scripts/`). It appears in the UI immediately after **Reload**; **Run now** works at once.
